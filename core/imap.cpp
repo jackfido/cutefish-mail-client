@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "hints.h"
+#include "log.h"
 #include "mime.h"
 
 namespace mailcore {
@@ -248,23 +250,33 @@ bool ImapClient::readResponse(const std::string& tag, Response& response, std::s
 bool ImapClient::command(const std::string& text, Response& response, std::string& error)
 {
     const std::string tag = "A" + std::to_string(++m_tagCounter);
+    const bool secret = text.rfind("LOGIN ", 0) == 0;
+    logLine("imap", "> " + tag + " " + (secret ? std::string("LOGIN ****") : text.substr(0, 120)));
     if (!m_socket.writeAll(tag + " " + text + "\r\n")) {
         error = "No se pudo enviar el comando IMAP";
         return false;
     }
-    return readResponse(tag, response, error);
+    if (!readResponse(tag, response, error)) {
+        logLine("imap", "< " + error);
+        return false;
+    }
+    logLine("imap", "< " + tag + " " + response.status.substr(0, 160));
+    return true;
 }
 
 bool ImapClient::connect(const ImapOptions& options, std::string& error)
 {
     m_capabilities.clear();
     m_tagCounter = 0;
+    m_host = options.host;
     if (!m_socket.connect(options.host, options.port, options.security,
                           options.acceptInvalidCertificate, error))
         return false;
     std::string greeting;
     if (!m_socket.readLine(greeting) || greeting.rfind("* ", 0) != 0) {
-        error = "Respuesta inesperada del servidor IMAP";
+        error = "Respuesta inesperada del servidor IMAP: \"" + greeting.substr(0, 80)
+                + "\". Comprueba que el puerto y el tipo de seguridad coinciden (993 = SSL/TLS, 143 = STARTTLS).";
+        logLine("imap", error);
         m_socket.close();
         return false;
     }
@@ -312,7 +324,7 @@ bool ImapClient::login(const std::string& user, const std::string& password, std
     if (!command("LOGIN " + quote(user) + " " + quote(password), response, error))
         return false;
     if (!response.ok) {
-        error = "Autenticacion rechazada: " + response.status;
+        error = "Autenticacion rechazada por el servidor (" + response.status + "). " + authenticationHint(m_host);
         return false;
     }
     for (const Untagged& u : response.untagged)

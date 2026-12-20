@@ -92,7 +92,7 @@ bool AppController::init(std::string& error)
     m_accountStore = std::make_unique<AccountStore>();
     if (!m_accountStore->load(error))
         return false;
-    m_secrets.reset(createKeyringSecretStore());
+    m_secrets = std::make_unique<FallbackSecretStore>(createKeyringSecretStore(), createFileSecretStore());
 
     const base::LoopHandle handle = m_loop.handle();
     m_service = std::make_unique<MailService>(
@@ -412,12 +412,12 @@ std::optional<ComposeDraft> AppController::forwardDraft() const
     return draft;
 }
 
-std::string AppController::addAccount(Account account, const std::string& password, std::string& error)
+std::string AppController::addAccount(Account account, const std::string& password, bool allowFileSecret,
+                                      std::string& error)
 {
     const std::string id = m_accountStore->add(std::move(account));
-    if (!m_secrets->store(id, password, error)) {
+    if (!m_secrets->storeWithConsent(id, password, allowFileSecret, error)) {
         m_accountStore->remove(id);
-        error = "No se pudo guardar la contraseña en el llavero: " + error;
         return {};
     }
     if (!m_accountStore->save(error)) {
@@ -435,13 +435,14 @@ std::string AppController::addAccount(Account account, const std::string& passwo
     return id;
 }
 
-bool AppController::updateAccount(const Account& account, const std::string& password, std::string& error)
+bool AppController::updateAccount(const Account& account, const std::string& password, bool allowFileSecret,
+                                  std::string& error)
 {
     if (!m_accountStore->update(account)) {
         error = "La cuenta ya no existe";
         return false;
     }
-    if (!password.empty() && !m_secrets->store(account.id, password, error))
+    if (!password.empty() && !m_secrets->storeWithConsent(account.id, password, allowFileSecret, error))
         return false;
     if (!m_accountStore->save(error))
         return false;

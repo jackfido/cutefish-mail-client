@@ -6,6 +6,7 @@
 #include <string>
 
 #include "app_controller.h"
+#include "core/log.h"
 #include "form_helpers.h"
 #include "ui/button.h"
 #include "ui/check_box.h"
@@ -61,6 +62,8 @@ public:
         auto* sigRow = addFormRow(this, "Firma");
         m_signature = sigRow->addChild<TextArea>();
         m_signature->setLayoutHints({.fillWidth = true, .preferredHeight = 64});
+        m_fileSecret = addChild<CheckBox>("Guardar la contraseña en un archivo local, sin cifrar (solo permisos del usuario)");
+        m_fileSecret->setVisible(false); // solo aparece si el llavero del sistema falla
         m_insecure = addChild<CheckBox>("Aceptar certificados no verificados (servidores propios)");
         m_plain = addChild<CheckBox>("Permitir contraseña sin cifrar (solo pruebas locales)");
 
@@ -159,11 +162,11 @@ private:
     std::optional<mailcore::Account> readForm(std::string& error)
     {
         mailcore::Account a = m_existing.value_or(mailcore::Account{});
-        a.displayName = m_name->text();
-        a.email = m_email->text();
-        a.username = m_username->text().empty() ? a.email : m_username->text();
-        a.imapHost = m_imapHost->text();
-        a.smtpHost = m_smtpHost->text();
+        a.displayName = trimmed(m_name->text());
+        a.email = trimmed(m_email->text());
+        a.username = trimmed(m_username->text()).empty() ? a.email : trimmed(m_username->text());
+        a.imapHost = lowered(trimmed(m_imapHost->text()));
+        a.smtpHost = lowered(trimmed(m_smtpHost->text()));
         a.imapSecurity = securityFromIndex(m_imapSecurity->currentIndex());
         a.smtpSecurity = securityFromIndex(m_smtpSecurity->currentIndex());
         a.signature = m_signature->text();
@@ -190,7 +193,7 @@ private:
             error = "Indica los servidores IMAP y SMTP";
             return std::nullopt;
         }
-        if (!port(m_imapPort->text(), "IMAP", a.imapPort) || !port(m_smtpPort->text(), "SMTP", a.smtpPort))
+        if (!port(trimmed(m_imapPort->text()), "IMAP", a.imapPort) || !port(trimmed(m_smtpPort->text()), "SMTP", a.smtpPort))
             return std::nullopt;
         if (a.displayName.empty())
             a.displayName = a.email.substr(0, a.email.find('@'));
@@ -231,7 +234,9 @@ private:
         setStatus("Probando conexión…", false);
         m_controller.testAccount(*account, password, [this](bool ok, const std::string& message) {
             setBusy(false);
-            setStatus(ok ? "Conexión correcta (IMAP y SMTP)" : message, !ok);
+            setStatus(ok ? "Conexión correcta (IMAP y SMTP)"
+                         : message + "\n\nDetalles técnicos en: " + mailcore::logFilePath(),
+                      !ok);
         });
     }
 
@@ -247,13 +252,15 @@ private:
             setStatus("Escribe la contraseña", true);
             return;
         }
-        if (m_existing) {
-            if (!m_controller.updateAccount(*account, m_password->text(), error)) {
-                setStatus(error, true);
-                return;
+        const bool allowFile = m_fileSecret->isChecked();
+        const bool ok = m_existing ? m_controller.updateAccount(*account, m_password->text(), allowFile, error)
+                                   : !m_controller.addAccount(*account, m_password->text(), allowFile, error).empty();
+        if (!ok) {
+            if (error.rfind("KEYRING:", 0) == 0) {
+                error = error.substr(8);
+                m_fileSecret->setVisible(true); // pedir permiso explicito para el archivo local
             }
-        } else if (m_controller.addAccount(*account, m_password->text(), error).empty()) {
-            setStatus(error, true);
+            setStatus(error + "\n\nDetalles técnicos en: " + mailcore::logFilePath(), true);
             return;
         }
         finish();
@@ -287,7 +294,7 @@ private:
     TextField *m_name, *m_email, *m_password, *m_imapHost, *m_imapPort, *m_smtpHost, *m_smtpPort, *m_username;
     ComboBox *m_imapSecurity, *m_smtpSecurity;
     TextArea* m_signature;
-    CheckBox *m_insecure, *m_plain;
+    CheckBox *m_insecure, *m_plain, *m_fileSecret;
     Label *m_hint, *m_status;
     Button *m_test, *m_save, *m_remove = nullptr;
     std::unique_ptr<ConfirmDialog> m_confirm;

@@ -61,8 +61,12 @@ public:
     ComposeDraft newDraft() const;
 
     // --- cuentas ---------------------------------------------------------------
-    std::string addAccount(mailcore::Account account, const std::string& password, std::string& error);
-    bool updateAccount(const mailcore::Account& account, const std::string& password, std::string& error);
+    // allowFileSecret: el usuario acepto guardar la contrasena en un archivo si no hay llavero.
+    // Si el llavero falla y no hay permiso, `error` empieza por "KEYRING:".
+    std::string addAccount(mailcore::Account account, const std::string& password, bool allowFileSecret,
+                           std::string& error);
+    bool updateAccount(const mailcore::Account& account, const std::string& password, bool allowFileSecret,
+                       std::string& error);
     bool removeAccount(const std::string& id, std::string& error);
     void testAccount(const mailcore::Account& account, const std::string& password,
                      mailcore::MailService::Done done);
@@ -89,7 +93,7 @@ private:
     base::EventLoop& m_loop;
     mailcore::Database m_db;
     std::unique_ptr<mailcore::AccountStore> m_accountStore;
-    std::unique_ptr<mailcore::SecretStore> m_secrets;
+    std::unique_ptr<mailcore::FallbackSecretStore> m_secrets;
     std::unique_ptr<mailcore::MailService> m_service;
 
     std::string m_accountId;

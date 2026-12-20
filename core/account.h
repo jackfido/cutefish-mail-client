@@ -63,7 +63,35 @@ public:
     virtual void remove(const std::string& accountId) = 0;
 };
 
-// Implementacion libsecret; devuelve nullptr si no esta disponible.
+// Implementacion libsecret (con tiempo limite si el servicio no responde).
 SecretStore* createKeyringSecretStore();
+
+// Respaldo para escritorios sin servicio de llavero: archivo 0600 en
+// ~/.config/cutefish/mail/secrets.conf. NO esta cifrado (solo lo protegen los
+// permisos del usuario), por eso solo se usa con consentimiento explicito.
+SecretStore* createFileSecretStore(std::string path = {});
+
+// Llavero primero; el archivo solo si el usuario lo permitio y el llavero fallo.
+class FallbackSecretStore : public SecretStore
+{
+public:
+    FallbackSecretStore(SecretStore* keyring, SecretStore* file);
+    ~FallbackSecretStore() override;
+
+    // Si el llavero falla, devuelve false con error que empieza por "KEYRING:".
+    bool storeWithConsent(const std::string& accountId, const std::string& password, bool allowFile,
+                          std::string& error);
+
+    bool store(const std::string& accountId, const std::string& password, std::string& error) override
+    {
+        return storeWithConsent(accountId, password, false, error);
+    }
+    std::optional<std::string> lookup(const std::string& accountId) override;
+    void remove(const std::string& accountId) override;
+
+private:
+    SecretStore* m_keyring;
+    SecretStore* m_file;
+};
 
 } // namespace mailcore

@@ -7,7 +7,9 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <sys/stat.h>
 
+#include "html.h"
 #include "service.h"
 
 using namespace mailcore;
@@ -78,6 +80,58 @@ static void testMime()
     CHECK(utf7Decode(utf7Encode("Café & Té 日本")) == "Café & Té 日本");
 }
 
+static bool has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+static void testHtml()
+{
+    const std::string hostile =
+        "<html><head><title>x</title><meta http-equiv=\"refresh\" content=\"0;url=http://evil\">"
+        "<link rel=\"stylesheet\" href=\"http://evil/x.css\"><script>alert(1)</script>"
+        "<style>@import url(http://evil/a.css);.a{background:url('http://t/p.png')}</style></head>"
+        "<body onload=\"steal()\"><!--[if mso]><p>office</p><![endif]-->"
+        "<p onclick=\"x()\" style=\"background:url(https://t/i.gif);color:red\">Hola &amp; adios</p>"
+        "<a href=\"javascript:alert(1)\">mala</a> <a href=\"https://ok.example/p\" target=\"_blank\">buena</a>"
+        "<img src=\"https://tracker.example/px.gif\" width=1 height=1>"
+        "<img src=\"data:image/png;base64,AAAA\"><img src=\"cid:sin-resolver\">"
+        "<iframe src=\"http://evil\"></iframe><object data=\"x\"></object><form action=\"http://evil\"><input name=a></form>"
+        "<table background=\"http://t/bg.png\"><tr><td>celda</td></tr></table>"
+        "</body></html>";
+
+    const HtmlDocument blocked = prepareHtml(hostile, false);
+    CHECK(blocked.hasRemoteContent);
+    CHECK(!has(blocked.html, "alert(1)") && !has(blocked.html, "<script"));
+    CHECK(!has(blocked.html, "onclick") && !has(blocked.html, "onload") && !has(blocked.html, "steal"));
+    CHECK(!has(blocked.html, "javascript:"));
+    CHECK(!has(blocked.html, "evil") && !has(blocked.html, "tracker.example") && !has(blocked.html, "t/p.png")
+          && !has(blocked.html, "t/i.gif") && !has(blocked.html, "t/bg.png"));
+    CHECK(!has(blocked.html, "<iframe") && !has(blocked.html, "<object") && !has(blocked.html, "<form")
+          && !has(blocked.html, "<input") && !has(blocked.html, "refresh") && !has(blocked.html, "office"));
+    CHECK(has(blocked.html, "data:image/png;base64,AAAA"));
+    CHECK(has(blocked.html, "https://ok.example/p") && !has(blocked.html, "_blank"));
+    CHECK(has(blocked.html, "Hola &amp; adios") && has(blocked.html, "celda") && has(blocked.html, "color:red"));
+    CHECK(has(blocked.html, "script-src 'none'") && has(blocked.html, "img-src data:;"));
+    CHECK(!has(blocked.html, "img-src data: https:"));
+
+    const HtmlDocument allowed = prepareHtml(hostile, true);
+    CHECK(has(allowed.html, "https://tracker.example/px.gif"));
+    CHECK(has(allowed.html, "img-src data: https: http:"));
+    CHECK(!has(allowed.html, "<script") && !has(allowed.html, "onclick")); // lo peligroso se quita igual
+    CHECK(!prepareHtml("<p>solo texto</p>", false).hasRemoteContent);
+
+    // imagenes incrustadas (cid:) en un multipart/related
+    const std::string raw =
+        "From: a@b.com\r\nSubject: logo\r\nMIME-Version: 1.0\r\n"
+        "Content-Type: multipart/related; boundary=\"R\"\r\n\r\n--R\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n\r\n<p>Hola</p><img src=\"cid:logo123@x\">\r\n--R\r\n"
+        "Content-Type: image/png; name=\"logo.png\"\r\nContent-ID: <logo123@x>\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\nSG9sYQ==\r\n--R--\r\n";
+    const ParsedMessage m = parseMessage(raw);
+    CHECK(has(m.html, "data:image/png;base64,SG9sYQ=="));
+    CHECK(!has(m.html, "cid:"));
+    CHECK(m.attachments.empty()); // ya se ve dentro del mensaje
+    CHECK(has(prepareHtml(m.html, false).html, "data:image/png;base64,SG9sYQ=="));
+}
+
 static void testAccounts()
 {
     const std::string path = "/tmp/mt/accounts_test.conf";
@@ -103,6 +157,33 @@ static void testAccounts()
     std::stringstream text;
     text << in.rdbuf();
     CHECK(text.str().find("password") == std::string::npos); // nada de contrasenas en disco
+}
+
+class FailingKeyring : public SecretStore
+{
+public:
+    bool store(const std::string&, const std::string&, std::string& error) override { error = "sin servicio"; return false; }
+    std::optional<std::string> lookup(const std::string&) override { return std::nullopt; }
+    void remove(const std::string&) override {}
+};
+
+static void testSecretFallback()
+{
+    const std::string path = "/tmp/mt/secrets_test.conf";
+    std::remove(path.c_str());
+    FallbackSecretStore store(new FailingKeyring, createFileSecretStore(path));
+    std::string error;
+    // sin permiso explicito no se escribe nada en disco
+    CHECK(!store.storeWithConsent("a1", "p@ss=word\n!", false, error));
+    CHECK(error.rfind("KEYRING:", 0) == 0);
+    CHECK(!store.lookup("a1").has_value());
+    // con permiso se guarda, se lee idéntico y el archivo es 0600
+    CHECK(store.storeWithConsent("a1", "p@ss=word\n!", true, error));
+    CHECK(store.lookup("a1") == std::optional<std::string>("p@ss=word\n!"));
+    struct stat st{};
+    CHECK(stat(path.c_str(), &st) == 0 && (st.st_mode & 0777) == 0600);
+    store.remove("a1");
+    CHECK(!store.lookup("a1").has_value());
 }
 
 // --- integracion --------------------------------------------------------------
@@ -156,7 +237,7 @@ struct Pump
 };
 
 static void testIntegration(const std::string& host, uint16_t imapPort, Security imapSecurity,
-                            uint16_t smtpPort, const std::string& smtpDir, const std::string& label)
+                            uint16_t smtpPort, Security smtpSecurity, bool strict, const std::string& label)
 {
     std::cout << "[integracion " << label << "]\n";
     Database db;
@@ -176,9 +257,10 @@ static void testIntegration(const std::string& host, uint16_t imapPort, Security
     a.imapSecurity = imapSecurity;
     a.smtpHost = host;
     a.smtpPort = smtpPort;
-    a.smtpSecurity = Security::None;
-    a.acceptInvalidCertificate = true; // certificado autofirmado de pruebas
-    a.allowPlaintextLogin = true;      // el SMTP de pruebas no usa TLS
+    a.smtpSecurity = smtpSecurity;
+    // strict: verificacion real del certificado (la CA de pruebas va en SSL_CERT_FILE)
+    a.acceptInvalidCertificate = !strict;
+    a.allowPlaintextLogin = !strict;
     const std::string id = accounts.add(a);
     secrets.m[id] = "secret";
 
@@ -219,12 +301,6 @@ static void testIntegration(const std::string& host, uint16_t imapPort, Security
     CHECK(r.first);
     CHECK(r.second.empty());
     if (!r.first || !r.second.empty()) std::cout << "  send: " << r.second << "\n";
-
-    // el sink SMTP recibio el mensaje correcto
-    {
-        std::ifstream meta(smtpDir + "/last.json");
-        (void)meta;
-    }
 
     // Sincronizar Enviados y leer el mensaje
     r = pump.call([&](auto done) { service.syncFolder(id, sentPath, done); });
@@ -287,12 +363,18 @@ static void testIntegration(const std::string& host, uint16_t imapPort, Security
 int main()
 {
     testMime();
+    testHtml();
     testAccounts();
+    testSecretFallback();
     if (const char* host = std::getenv("MAILTEST_HOST")) {
-        const char* smtpDir = std::getenv("MAILTEST_SMTP_DIR");
-        const uint16_t smtpPort = uint16_t(std::atoi(std::getenv("MAILTEST_SMTP_PORT") ? std::getenv("MAILTEST_SMTP_PORT") : "2525"));
-        testIntegration(host, 11993, Security::Tls, smtpPort, smtpDir ? smtpDir : "", "TLS directo");
-        testIntegration(host, 1143, Security::StartTls, smtpPort, smtpDir ? smtpDir : "", "STARTTLS");
+        // Casos "de laboratorio": certificado no verificado y SMTP sin TLS
+        testIntegration(host, 11993, Security::Tls, 2525, Security::None, false, "laxo: IMAP TLS + SMTP plano");
+        testIntegration(host, 1143, Security::StartTls, 2525, Security::None, false, "laxo: IMAP STARTTLS + SMTP plano");
+        // Casos reales: certificado verificado, como en Gmail/Outlook/etc.
+        if (std::getenv("MAILTEST_STRICT")) {
+            testIntegration(host, 11993, Security::Tls, 2587, Security::StartTls, true, "estricto: IMAP TLS + SMTP STARTTLS (587)");
+            testIntegration(host, 1143, Security::StartTls, 2465, Security::Tls, true, "estricto: IMAP STARTTLS + SMTP TLS (465)");
+        }
     }
     if (failures) {
         std::cerr << failures << " comprobaciones fallaron\n";

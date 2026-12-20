@@ -2,6 +2,8 @@
 #pragma once
 
 #include <algorithm>
+#include <spawn.h>
+
 #include <memory>
 #include <optional>
 #include <vector>
@@ -105,6 +107,8 @@ public:
         auto view = std::make_unique<MailView>(m_controller, m_actions);
         m_view = view.get();
         m_window.setContentView(std::move(view));
+
+        m_view->reader()->onOpenLink = [this](const std::string& url) { openLink(url); };
 
         buildMenu();
         buildShortcuts();
@@ -224,6 +228,70 @@ private:
         for (size_t item : {m_replyItem, m_replyAllItem, m_forwardItem, m_readItem, m_flagItem, m_deleteItem})
             m_messageMenu->setItemEnabled(item, has);
         m_appMenu->setItemEnabled(m_editAccountItem, !m_controller.currentAccount().empty());
+    }
+
+    static std::string percentDecode(const std::string& in)
+    {
+        std::string out;
+        for (size_t i = 0; i < in.size(); ++i) {
+            if (in[i] == '%' && i + 2 < in.size() + 0 && std::isxdigit(static_cast<unsigned char>(in[i + 1]))
+                && std::isxdigit(static_cast<unsigned char>(in[i + 2]))) {
+                out += char(std::stoi(in.substr(i + 1, 2), nullptr, 16));
+                i += 2;
+            } else if (in[i] == '+') {
+                out += ' ';
+            } else {
+                out += in[i];
+            }
+        }
+        return out;
+    }
+
+    // Enlaces de un mensaje: mailto abre la redaccion; http(s) se abre en el navegador
+    // del sistema. Nada mas se ejecuta jamas.
+    void openLink(const std::string& url)
+    {
+        std::string lower = url.substr(0, 8);
+        for (char& c : lower)
+            c = char(std::tolower(static_cast<unsigned char>(c)));
+
+        if (lower.rfind("mailto:", 0) == 0) {
+            ComposeDraft draft = m_controller.newDraft();
+            const std::string rest = url.substr(7);
+            const size_t q = rest.find('?');
+            draft.to = percentDecode(rest.substr(0, q));
+            if (q != std::string::npos) {
+                std::string query = rest.substr(q + 1);
+                size_t pos = 0;
+                while (pos < query.size()) {
+                    size_t amp = query.find('&', pos);
+                    const std::string pair = query.substr(pos, amp == std::string::npos ? std::string::npos : amp - pos);
+                    const size_t eq = pair.find('=');
+                    if (eq != std::string::npos) {
+                        std::string key = pair.substr(0, eq);
+                        for (char& c : key)
+                            c = char(std::tolower(static_cast<unsigned char>(c)));
+                        const std::string value = percentDecode(pair.substr(eq + 1));
+                        if (key == "subject") draft.subject = value;
+                        else if (key == "cc") draft.cc = value;
+                        else if (key == "bcc") draft.bcc = value;
+                        else if (key == "body") draft.body = value + draft.body;
+                    }
+                    if (amp == std::string::npos)
+                        break;
+                    pos = amp + 1;
+                }
+            }
+            openCompose(std::move(draft));
+            return;
+        }
+        if (lower.rfind("http://", 0) != 0 && lower.rfind("https://", 0) != 0)
+            return;
+        // sin shell: el enlace viaja como argumento, nunca se interpreta
+        pid_t pid = 0;
+        const char* argv[] = {"xdg-open", url.c_str(), nullptr};
+        if (posix_spawnp(&pid, "xdg-open", nullptr, nullptr, const_cast<char* const*>(argv), environ) != 0)
+            m_toast.show("No se pudo abrir el enlace en el navegador", Toast::Long);
     }
 
     void openCompose(ComposeDraft draft)

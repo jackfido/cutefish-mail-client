@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cstdlib>
 
+#include "hints.h"
+#include "log.h"
 #include "mime.h"
 
 namespace mailcore {
@@ -39,13 +41,20 @@ bool readReply(TlsSocket& socket, Reply& reply, std::string& error)
     }
 }
 
-bool exchange(TlsSocket& socket, const std::string& command, Reply& reply, std::string& error)
+bool exchange(TlsSocket& socket, const std::string& command, Reply& reply, std::string& error,
+              bool secret = false)
 {
+    logLine("smtp", "> " + (secret ? std::string("AUTH ****") : command.substr(0, 100)));
     if (!socket.writeAll(command + "\r\n")) {
         error = "No se pudo enviar el comando SMTP";
         return false;
     }
-    return readReply(socket, reply, error);
+    if (!readReply(socket, reply, error)) {
+        logLine("smtp", "< " + error);
+        return false;
+    }
+    logLine("smtp", "< " + std::to_string(reply.code) + " " + reply.text().substr(0, 120));
+    return true;
 }
 
 bool hasExtension(const Reply& ehlo, const std::string& name)
@@ -114,18 +123,18 @@ bool openSession(TlsSocket& socket, const SmtpOptions& o, std::string& error)
             return false;
         }
         const std::string plain = std::string("\0", 1) + o.username + std::string("\0", 1) + o.password;
-        if (!exchange(socket, "AUTH PLAIN " + base64Encode(plain, false), reply, error))
+        if (!exchange(socket, "AUTH PLAIN " + base64Encode(plain, false), reply, error, true))
             return false;
         if (reply.code != 235) {
             // alternativa: AUTH LOGIN
             if (!exchange(socket, "AUTH LOGIN", reply, error))
                 return false;
-            if (reply.code == 334 && exchange(socket, base64Encode(o.username, false), reply, error)
-                && reply.code == 334 && exchange(socket, base64Encode(o.password, false), reply, error)
+            if (reply.code == 334 && exchange(socket, base64Encode(o.username, false), reply, error, true)
+                && reply.code == 334 && exchange(socket, base64Encode(o.password, false), reply, error, true)
                 && reply.code == 235) {
                 // autenticado
             } else {
-                error = "Autenticacion SMTP rechazada: " + reply.text();
+                error = "Autenticacion SMTP rechazada (" + reply.text() + "). " + authenticationHint(o.host);
                 return false;
             }
         }

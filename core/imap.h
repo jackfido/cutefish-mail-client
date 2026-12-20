@@ -97,6 +97,7 @@ private:
     static void parseFetchHeaders(const Untagged& u, ImapHeaderInfo& info);
 
     TlsSocket m_socket;
+    std::string m_host;
     int m_tagCounter = 0;
     std::vector<std::string> m_capabilities;
 };

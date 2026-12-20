@@ -1,4 +1,4 @@
-# Cutefish Mail
+# Cutefish Mail (v2)
 
 Cliente de correo nativo para Cutefish, sobre `cutefish-toolkit` (C++20, Wayland, Skia).
 
@@ -20,13 +20,30 @@ src/    (interfaz con cutefish-toolkit)
 tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
 ```
 
+## Novedades de la v2
+
+- **Visor HTML con cutefish-webkit** (opcional, deteccion automatica). El HTML se sanea antes de mostrarlo: sin JavaScript, sin
+  `<script>/<iframe>/<object>/<form>`, sin manejadores `on*`, con una Content-Security-Policy que bloquea todo recurso remoto,
+  imagenes `cid:` incrustadas, sesion web efimera (sin cookies ni cache) y la pagina **nunca navega sola**: un clic en un enlace
+  solo llega a la aplicacion, que abre `http(s)` en el navegador (`xdg-open`, sin shell) o `mailto:` en la redaccion.
+  Las imagenes remotas (rastreadores) estan bloqueadas por mensaje hasta pulsar "Cargar imagenes". Boton para ver como texto.
+- **Diagnostico de conexion**: registro en `~/.local/state/cutefish/mail/mail.log` (sin contrasenas) y `cutefish-mail --debug`
+  para verlo por stderr. Los errores de red/TLS/autenticacion ahora explican la causa y el remedio (puerto/seguridad,
+  certificado, contrasena de aplicacion, OAuth2).
+- **Sin servicio de llavero**: si libsecret no responde o falla, se ofrece (con consentimiento explicito) guardar la contrasena
+  en `~/.config/cutefish/mail/secrets.conf` (0600, **sin cifrar**). libsecret ya no puede congelar la interfaz (limite de 8 s).
+- Campos del formulario se recortan (espacios), tiempo de conexion acotado a 10 s, y si OpenSSL no encuentra las CA del
+  sistema se prueban las rutas habituales de Debian, Fedora, openSUSE y Alpine.
+
+## Contrasenas
+
 Las contrasenas **nunca** se guardan en disco: van al llavero (libsecret).
 La app se niega a enviar la contrasena por una conexion sin cifrar salvo que
 lo actives expresamente en la cuenta.
 
 ## Dependencias
 
-Toolkit de Cutefish compilado e instalado, mas: `libssl-dev libsqlite3-dev libsecret-1-dev cmake pkg-config`.
+Toolkit de Cutefish compilado e instalado, mas (y `cutefish-webkit` si quieres el visor HTML; `-DCUTEFISH_MAIL_WITH_WEBKIT=ON|OFF|AUTO`): `libssl-dev libsqlite3-dev libsecret-1-dev cmake pkg-config`.
 
 ## Compilar
 
@@ -65,10 +82,28 @@ cmake -B build -DCUTEFISH_MAIL_BUILD_APP=OFF && cmake --build build && ctest --t
 `MAILTEST_HOST` (IMAP en 11993 TLS y 1143 STARTTLS, SMTP en 2525; cuenta `tester`/`secret`).
 Se verifico con Dovecot 2.3 y un servidor SMTP de prueba.
 
+## Pruebas
+
+- `core_test`: MIME, saneado de HTML (con un correo hostil), cuentas, respaldo de contrasenas y, con `MAILTEST_HOST`, el recorrido
+  completo contra IMAP/SMTP reales, **incluida la verificacion estricta de certificados** (`MAILTEST_STRICT=1` y
+  `SSL_CERT_FILE=<ca.pem>`): IMAP TLS + SMTP STARTTLS (587) e IMAP STARTTLS + SMTP TLS (465).
+- `glib_bridge_test`: comprueba contra el `EventLoop` real del toolkit que timeouts, idle, descriptores y fuentes anidadas de
+  GLib se atienden (WebKit lo necesita).
+
+## Primera ejecucion con WebKit: que comprobar
+
+El visor se compilo contra los headers reales de cutefish-webkit pero **no se ha ejecutado** (WebKit tarda ~13 h de CPU en compilarse
+y no hay un escritorio Cutefish donde probarlo). Si algo se ve mal, lo mas probable es:
+
+1. **Imagen invertida verticalmente**: arranca con `CUTEFISH_MAIL_WEB_MIRROR=1`.
+2. **Rueda del raton al reves**: el sentido se pasa tal cual (convencion Wayland); si esta invertido hay que negar `deltaY` en `HtmlView::scroll`.
+3. **Pantalla blanca**: ejecuta con `--debug` y revisa que existan `bubblewrap` y `xdg-dbus-proxy` y que los espacios de nombres de usuario esten habilitados (requisitos del sandbox de WebKit).
+4. **Copiar texto**: el portapapeles del visor depende de lo que exponga el port; el boton "Ver como texto" siempre permite copiar.
+
 ## Limitaciones conocidas
 
 - **Gmail/Outlook/Yahoo/iCloud**: hoy requieren contrasena de aplicacion. OAuth2 no esta implementado.
-- El cuerpo se muestra como **texto**; el HTML se convierte a texto (el toolkit no trae visor web). Las imagenes remotas no se cargan nunca.
+- Sin cutefish-webkit, el HTML se convierte a texto. Con WebKit no hay JavaScript (por diseno) ni seleccion/menu contextual propios en el visor.
 - Sin IMAP IDLE (se hace polling), sin hilos de conversacion, sin autocompletado de contactos, sin borradores automaticos, sin notificaciones de escritorio.
 - Al reenviar no se reenvian los adjuntos originales.
 - Por carpeta se descargan las cabeceras de los ultimos 200 mensajes (configurable por cuenta: `syncWindow`) y se listan hasta 1000.

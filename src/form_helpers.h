@@ -1,6 +1,7 @@
 // Pequenos ayudantes para armar formularios con el toolkit.
 #pragma once
 
+#include <cctype>
 #include <string>
 
 #include "ui/label.h"
@@ -11,6 +12,23 @@
 namespace mail {
 
 using namespace cutefish::ui;
+
+inline std::string trimmed(const std::string& text)
+{
+    size_t b = 0, e = text.size();
+    while (b < e && std::isspace(static_cast<unsigned char>(text[b])))
+        ++b;
+    while (e > b && std::isspace(static_cast<unsigned char>(text[e - 1])))
+        --e;
+    return text.substr(b, e - b);
+}
+
+inline std::string lowered(std::string text)
+{
+    for (char& c : text)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+    return text;
+}
 
 inline Row* addFormRow(Column* form, const std::string& label, double labelWidth = 120)
 {

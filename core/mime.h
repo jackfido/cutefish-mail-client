@@ -21,6 +21,7 @@ struct Attachment
     std::string filename;
     std::string contentType;
     std::string data; // contenido ya decodificado
+    std::string contentId; // Content-ID sin <>, para imagenes incrustadas (cid:)
 };
 
 struct ParsedMessage

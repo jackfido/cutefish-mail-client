@@ -278,6 +278,10 @@ void walk(const Entity& entity, ParsedMessage& out, int depth)
     attachment.filename = filename.empty() ? "adjunto" : filename;
     attachment.contentType = ct.type;
     attachment.data = decoded;
+    std::string cid = trim(entity.header("content-id"));
+    if (cid.size() >= 2 && cid.front() == '<' && cid.back() == '>')
+        cid = cid.substr(1, cid.size() - 2);
+    attachment.contentId = cid;
     out.attachments.push_back(std::move(attachment));
 }
 
@@ -617,6 +621,39 @@ std::string htmlToText(std::string_view html)
     return trim(clean);
 }
 
+// Sustituye cid:XXXX por data: URI en el HTML (imagenes pequenas) y las quita
+// de la lista de adjuntos, porque ya se ven dentro del mensaje.
+static void embedInlineImages(ParsedMessage& m)
+{
+    if (m.html.empty())
+        return;
+    constexpr size_t kMaxInline = 4 * 1024 * 1024;
+    std::vector<Attachment> kept;
+    for (Attachment& a : m.attachments) {
+        bool used = false;
+        if (!a.contentId.empty() && a.contentType.rfind("image/", 0) == 0 && a.data.size() <= kMaxInline) {
+            const std::string needle = "cid:" + a.contentId;
+            const std::string lowerHtml = lower(m.html);
+            const std::string lowerNeedle = lower(needle);
+            std::string out;
+            size_t pos = 0;
+            for (size_t hit; (hit = lowerHtml.find(lowerNeedle, pos)) != std::string::npos;) {
+                out.append(m.html, pos, hit - pos);
+                out += "data:" + a.contentType + ";base64," + base64Encode(a.data, false);
+                pos = hit + needle.size();
+                used = true;
+            }
+            if (used) {
+                out.append(m.html, pos, std::string::npos);
+                m.html = std::move(out);
+            }
+        }
+        if (!used)
+            kept.push_back(std::move(a));
+    }
+    m.attachments = std::move(kept);
+}
+
 ParsedMessage parseHeaders(std::string_view rawHeaders)
 {
     const Entity entity = splitEntity(std::string(rawHeaders) + "\r\n\r\n");
@@ -641,6 +678,7 @@ ParsedMessage parseMessage(std::string_view raw)
     walk(entity, m, 0);
     if (m.text.empty() && !m.html.empty())
         m.text = htmlToText(m.html);
+    embedInlineImages(m);
     return m;
 }
 

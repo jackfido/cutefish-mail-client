@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "app_controller.h"
+#include "core/log.h"
 #include "mail_app.h"
 #include "ui/application.h"
 #include "ui/theme.h"
@@ -16,6 +17,8 @@ int main(int argc, char** argv)
     for (const std::string& argument : application.arguments()) {
         if (argument == "--dark")
             Theme::setCurrent(Theme::dark());
+        else if (argument == "--debug")
+            mailcore::setDebug(true); // protocolo y TLS por stderr (sin contrasenas)
     }
 
     mail::AppController controller(application.loop());
