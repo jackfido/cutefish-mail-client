@@ -1,0 +1,316 @@
+// Dialogo de configuración de cuenta: alta, edicion, prueba de conexión y baja.
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <string>
+
+#include "app_controller.h"
+#include "form_helpers.h"
+#include "ui/button.h"
+#include "ui/check_box.h"
+#include "ui/combo_box.h"
+#include "ui/dialog_window.h"
+#include "ui/text_area.h"
+
+namespace mail {
+
+using namespace cutefish::ui;
+
+class AccountForm : public Column
+{
+public:
+    std::function<void()> onDone;
+
+    AccountForm(AppController& controller, std::optional<mailcore::Account> existing)
+        : m_controller(controller)
+        , m_existing(std::move(existing))
+    {
+        setMargins({20, 8, 20, 16});
+        setSpacing(8);
+
+        m_name = addTextField(this, "Nombre");
+        m_email = addTextField(this, "Correo");
+        m_password = addTextField(this, "Contraseña", 120, true);
+        m_hint = addChild<Label>();
+        m_hint->setFontSize(12);
+        m_hint->setWrap(true);
+        m_hint->setColor(Theme::current().disabledText);
+        m_hint->setLayoutHints({.fillWidth = true});
+        m_hint->setVisible(false);
+
+        addSection("Servidor de entrada (IMAP)");
+        m_imapHost = addTextField(this, "Servidor");
+        auto* imapRow = addFormRow(this, "Puerto / seguridad");
+        m_imapPort = imapRow->addChild<TextField>();
+        m_imapPort->setLayoutHints({.preferredWidth = 80});
+        m_imapSecurity = imapRow->addChild<ComboBox>(securityItems());
+        m_imapSecurity->setLayoutHints({.fillWidth = true});
+
+        addSection("Servidor de salida (SMTP)");
+        m_smtpHost = addTextField(this, "Servidor");
+        auto* smtpRow = addFormRow(this, "Puerto / seguridad");
+        m_smtpPort = smtpRow->addChild<TextField>();
+        m_smtpPort->setLayoutHints({.preferredWidth = 80});
+        m_smtpSecurity = smtpRow->addChild<ComboBox>(securityItems());
+        m_smtpSecurity->setLayoutHints({.fillWidth = true});
+
+        addSection("Avanzado");
+        m_username = addTextField(this, "Usuario");
+        m_username->setPlaceholder("(igual que el correo)");
+        auto* sigRow = addFormRow(this, "Firma");
+        m_signature = sigRow->addChild<TextArea>();
+        m_signature->setLayoutHints({.fillWidth = true, .preferredHeight = 64});
+        m_insecure = addChild<CheckBox>("Aceptar certificados no verificados (servidores propios)");
+        m_plain = addChild<CheckBox>("Permitir contraseña sin cifrar (solo pruebas locales)");
+
+        m_status = addChild<Label>();
+        m_status->setWrap(true);
+        m_status->setFontSize(12);
+        m_status->setLayoutHints({.fillWidth = true});
+        m_status->setVisible(false);
+
+        auto* buttons = addChild<Row>();
+        buttons->setSpacing(8);
+        buttons->setLayoutHints({.fillWidth = true});
+        if (m_existing) {
+            m_remove = buttons->addChild<Button>("Eliminar cuenta");
+            m_remove->onClicked = [this] { confirmRemove(); };
+        }
+        buttons->addStretch();
+        m_test = buttons->addChild<Button>("Probar conexión");
+        m_test->onClicked = [this] { test(); };
+        auto* cancel = buttons->addChild<Button>("Cancelar");
+        cancel->onClicked = [this] { finish(); };
+        m_save = buttons->addChild<Button>("Guardar");
+        m_save->onClicked = [this] { save(); };
+
+        load();
+
+        m_email->onEditingFinished = [this] { applyPreset(); };
+        for (TextField* f : {m_imapHost, m_smtpHost})
+            f->onTextEdited = [this] { m_hostsTouched = true; };
+    }
+
+private:
+    static std::vector<std::string> securityItems() { return {"SSL/TLS", "STARTTLS", "Ninguna"}; }
+    static int securityIndex(mailcore::Security s)
+    {
+        return s == mailcore::Security::Tls ? 0 : s == mailcore::Security::StartTls ? 1 : 2;
+    }
+    static mailcore::Security securityFromIndex(int i)
+    {
+        return i == 0 ? mailcore::Security::Tls : i == 1 ? mailcore::Security::StartTls : mailcore::Security::None;
+    }
+
+    void addSection(const std::string& title)
+    {
+        auto* label = addChild<Label>(title);
+        label->setWeight(600);
+        label->setLayoutHints({.fillWidth = true, .margins = {0, 8, 0, 0}});
+    }
+
+    void load()
+    {
+        if (!m_existing) {
+            m_imapPort->setText("993");
+            m_smtpPort->setText("587");
+            m_imapSecurity->setCurrentIndex(0);
+            m_smtpSecurity->setCurrentIndex(1);
+            return;
+        }
+        const mailcore::Account& a = *m_existing;
+        m_name->setText(a.displayName);
+        m_email->setText(a.email);
+        m_password->setPlaceholder("(sin cambios)");
+        m_imapHost->setText(a.imapHost);
+        m_imapPort->setText(std::to_string(a.imapPort));
+        m_imapSecurity->setCurrentIndex(securityIndex(a.imapSecurity));
+        m_smtpHost->setText(a.smtpHost);
+        m_smtpPort->setText(std::to_string(a.smtpPort));
+        m_smtpSecurity->setCurrentIndex(securityIndex(a.smtpSecurity));
+        m_username->setText(a.username == a.email ? std::string() : a.username);
+        m_signature->setText(a.signature);
+        m_insecure->setChecked(a.acceptInvalidCertificate);
+        m_plain->setChecked(a.allowPlaintextLogin);
+        m_hostsTouched = true;
+    }
+
+    void applyPreset()
+    {
+        const auto preset = mailcore::accountPreset(m_email->text());
+        if (!preset)
+            return;
+        if (!m_hostsTouched || (m_imapHost->text().empty() && m_smtpHost->text().empty())) {
+            m_imapHost->setText(preset->imapHost);
+            m_smtpHost->setText(preset->smtpHost);
+        }
+        const std::string& host = preset->imapHost;
+        const bool needsAppPassword = host.find("gmail") != std::string::npos
+                                      || host.find("outlook") != std::string::npos
+                                      || host.find("yahoo") != std::string::npos
+                                      || host.find("mail.me.com") != std::string::npos;
+        m_hint->setText("Este proveedor exige una contraseña de aplicación (no tu contraseña normal), "
+                        "creada en la configuración de seguridad de tu cuenta. El inicio de sesión OAuth2 "
+                        "todavía no está soportado.");
+        m_hint->setVisible(needsAppPassword);
+    }
+
+    std::optional<mailcore::Account> readForm(std::string& error)
+    {
+        mailcore::Account a = m_existing.value_or(mailcore::Account{});
+        a.displayName = m_name->text();
+        a.email = m_email->text();
+        a.username = m_username->text().empty() ? a.email : m_username->text();
+        a.imapHost = m_imapHost->text();
+        a.smtpHost = m_smtpHost->text();
+        a.imapSecurity = securityFromIndex(m_imapSecurity->currentIndex());
+        a.smtpSecurity = securityFromIndex(m_smtpSecurity->currentIndex());
+        a.signature = m_signature->text();
+        a.acceptInvalidCertificate = m_insecure->isChecked();
+        a.allowPlaintextLogin = m_plain->isChecked();
+
+        auto port = [&](const std::string& text, const char* what, uint16_t& out) {
+            try {
+                const int v = std::stoi(text);
+                if (v < 1 || v > 65535)
+                    throw std::out_of_range("puerto");
+                out = uint16_t(v);
+                return true;
+            } catch (...) {
+                error = std::string("Puerto ") + what + " no válido";
+                return false;
+            }
+        };
+        if (a.email.find('@') == std::string::npos) {
+            error = "Escribe un correo válido";
+            return std::nullopt;
+        }
+        if (a.imapHost.empty() || a.smtpHost.empty()) {
+            error = "Indica los servidores IMAP y SMTP";
+            return std::nullopt;
+        }
+        if (!port(m_imapPort->text(), "IMAP", a.imapPort) || !port(m_smtpPort->text(), "SMTP", a.smtpPort))
+            return std::nullopt;
+        if (a.displayName.empty())
+            a.displayName = a.email.substr(0, a.email.find('@'));
+        return a;
+    }
+
+    void setStatus(const std::string& text, bool error)
+    {
+        m_status->setText(text);
+        m_status->setColor(error ? Color::rgb(0xD73A32) : Theme::current().disabledText);
+        m_status->setVisible(!text.empty());
+    }
+
+    void setBusy(bool busy)
+    {
+        m_save->setEnabled(!busy);
+        m_test->setEnabled(!busy);
+    }
+
+    void test()
+    {
+        std::string error;
+        const auto account = readForm(error);
+        if (!account) {
+            setStatus(error, true);
+            return;
+        }
+        if (m_password->text().empty() && !m_existing) {
+            setStatus("Escribe la contraseña", true);
+            return;
+        }
+        std::string password = m_password->text();
+        if (password.empty() && m_existing) {
+            setStatus("Escribe la contraseña para probar la conexión", true);
+            return;
+        }
+        setBusy(true);
+        setStatus("Probando conexión…", false);
+        m_controller.testAccount(*account, password, [this](bool ok, const std::string& message) {
+            setBusy(false);
+            setStatus(ok ? "Conexión correcta (IMAP y SMTP)" : message, !ok);
+        });
+    }
+
+    void save()
+    {
+        std::string error;
+        auto account = readForm(error);
+        if (!account) {
+            setStatus(error, true);
+            return;
+        }
+        if (!m_existing && m_password->text().empty()) {
+            setStatus("Escribe la contraseña", true);
+            return;
+        }
+        if (m_existing) {
+            if (!m_controller.updateAccount(*account, m_password->text(), error)) {
+                setStatus(error, true);
+                return;
+            }
+        } else if (m_controller.addAccount(*account, m_password->text(), error).empty()) {
+            setStatus(error, true);
+            return;
+        }
+        finish();
+    }
+
+    void confirmRemove()
+    {
+        m_confirm = std::make_unique<ConfirmDialog>(window(), "¿Eliminar cuenta?",
+                                                    "Se borrarán la cuenta, su contraseña guardada y el correo "
+                                                    "en caché. Los mensajes del servidor no se tocan.");
+        m_confirm->setConfirmText("Eliminar");
+        m_confirm->setDestructive(true);
+        m_confirm->onAccepted = [this] {
+            std::string error;
+            if (m_controller.removeAccount(m_existing->id, error))
+                finish();
+            else
+                setStatus(error, true);
+        };
+        m_confirm->show();
+    }
+
+    void finish()
+    {
+        if (onDone)
+            onDone();
+    }
+
+    AppController& m_controller;
+    std::optional<mailcore::Account> m_existing;
+    TextField *m_name, *m_email, *m_password, *m_imapHost, *m_imapPort, *m_smtpHost, *m_smtpPort, *m_username;
+    ComboBox *m_imapSecurity, *m_smtpSecurity;
+    TextArea* m_signature;
+    CheckBox *m_insecure, *m_plain;
+    Label *m_hint, *m_status;
+    Button *m_test, *m_save, *m_remove = nullptr;
+    std::unique_ptr<ConfirmDialog> m_confirm;
+    bool m_hostsTouched = false;
+};
+
+class AccountDialog
+{
+public:
+    AccountDialog(Window* parent, AppController& controller, std::optional<mailcore::Account> existing,
+                  std::function<void()> onClosed = {})
+        : m_dialog(parent, existing ? "Editar cuenta" : "Añadir cuenta", 520)
+    {
+        m_dialog.setHeight(existing ? 700 : 690);
+        auto* form = m_dialog.setContent<AccountForm>(controller, std::move(existing));
+        form->onDone = [this] { m_dialog.close(); };
+        m_dialog.onClosed = std::move(onClosed);
+    }
+
+    void show() { m_dialog.show(); }
+
+private:
+    DialogWindow m_dialog;
+};
+
+} // namespace mail

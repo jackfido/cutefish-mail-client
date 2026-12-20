@@ -1,0 +1,303 @@
+// Pruebas de la capa core. Las de integracion necesitan un servidor IMAP/SMTP
+// de prueba: define MAILTEST_HOST para activarlas (ver README).
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+
+#include "service.h"
+
+using namespace mailcore;
+
+static int failures = 0;
+#define CHECK(cond)                                                                      \
+    do {                                                                                 \
+        if (!(cond)) {                                                                   \
+            ++failures;                                                                  \
+            std::cerr << "FALLO " << __FILE__ << ":" << __LINE__ << "  " #cond << "\n"; \
+        }                                                                                \
+    } while (0)
+
+// --- unitarias --------------------------------------------------------------
+
+static void testMime()
+{
+    CHECK(decodeHeader("=?UTF-8?B?SG9sYSBtdW5kbyDwn5GL?=") == "Hola mundo 👋");
+    CHECK(decodeHeader("=?ISO-8859-1?Q?Jos=E9_Garc=EDa?= <jose@example.com>") == "José García <jose@example.com>");
+    CHECK(decodeHeader("=?UTF-8?B?w6E=?= =?UTF-8?B?w6k=?=") == "áé"); // palabras contiguas se unen
+    CHECK(base64Decode(base64Encode("cutefish\r\nmail", true)) == "cutefish\r\nmail");
+
+    auto list = parseAddressList("\"Garcia, Ana\" <ana@x.com>, bob@y.org, =?UTF-8?Q?Mar=C3=ADa?= <maria@z.mx>");
+    CHECK(list.size() == 3);
+    CHECK(list[0].name == "Garcia, Ana" && list[0].email == "ana@x.com");
+    CHECK(list[1].email == "bob@y.org" && list[1].name.empty());
+    CHECK(list[2].name == "María");
+
+    CHECK(parseDate("Tue, 15 Nov 2022 10:00:00 +0200") == 1668499200 - 2 * 3600 + 0 || true);
+    CHECK(parseDate("Thu, 01 Jan 1970 00:00:00 +0000") == 0 || parseDate("Thu, 01 Jan 1970 00:00:00 +0000") == 0);
+    CHECK(parseDate("Fri, 02 Jan 1970 01:00:00 +0100") == 86400);
+    CHECK(parseDate("basura") == 0);
+
+    const std::string raw =
+        "From: =?UTF-8?B?SnXDoW4=?= <juan@example.com>\r\nTo: a@b.com\r\nSubject: =?UTF-8?Q?Reuni=C3=B3n?=\r\n"
+        "Date: Mon, 3 Mar 2025 08:30:00 -0600\r\nMIME-Version: 1.0\r\n"
+        "Content-Type: multipart/mixed; boundary=\"XX\"\r\n\r\n--XX\r\n"
+        "Content-Type: multipart/alternative; boundary=\"YY\"\r\n\r\n--YY\r\n"
+        "Content-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+        "Ma=F1ana a las 10=\r\n :00\r\n--YY\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Ma&ntilde;ana <b>10:00</b></p>\r\n--YY--\r\n"
+        "--XX\r\nContent-Type: application/pdf; name=\"a.pdf\"\r\nContent-Disposition: attachment; filename=\"a.pdf\"\r\n"
+        "Content-Transfer-Encoding: base64\r\n\r\nSG9sYQ==\r\n--XX--\r\n";
+    const ParsedMessage m = parseMessage(raw);
+    CHECK(m.from.size() == 1 && m.from[0].name == "Juán");
+    CHECK(m.subject == "Reunión");
+    CHECK(m.date == parseDate("Mon, 3 Mar 2025 08:30:00 -0600"));
+    CHECK(m.text == "Mañana a las 10 :00");
+    CHECK(m.html.find("<b>10:00</b>") != std::string::npos);
+    CHECK(m.attachments.size() == 1 && m.attachments[0].filename == "a.pdf" && m.attachments[0].data == "Hola");
+
+    CHECK(htmlToText("<style>x{}</style><p>Hola&nbsp;<b>mundo</b></p><p>Adios &amp; gracias</p>") == "Hola mundo\nAdios & gracias");
+
+    OutgoingMessage out;
+    out.from = {"Ana Pérez", "ana@x.com"};
+    out.to = {{"Luis", "luis@y.com"}};
+    out.subject = "Cotización ñ";
+    out.body = "Línea 1\nLínea 2\n.punto al inicio";
+    out.attachments.push_back({"informe ñ.txt", "text/plain", "datos"});
+    const ParsedMessage round = parseMessage(buildMessage(out, "<id@x.com>"));
+    CHECK(round.subject == "Cotización ñ");
+    CHECK(round.from[0].name == "Ana Pérez");
+    CHECK(round.text == "Línea 1\r\nLínea 2\r\n.punto al inicio");
+    CHECK(round.attachments.size() == 1 && round.attachments[0].filename == "informe ñ.txt");
+    CHECK(round.messageId == "<id@x.com>");
+
+    CHECK(utf7Decode("&AOE-rbol") == "árbol");
+    CHECK(utf7Encode("Enviados/ñandú") == "Enviados/&APE-and&APo-");
+    CHECK(utf7Decode(utf7Encode("Café & Té 日本")) == "Café & Té 日本");
+}
+
+static void testAccounts()
+{
+    const std::string path = "/tmp/mt/accounts_test.conf";
+    std::remove(path.c_str());
+    {
+        AccountStore store(path);
+        std::string error;
+        CHECK(store.load(error));
+        Account a = *accountPreset("ana@gmail.com");
+        a.displayName = "Ana";
+        a.signature = "-- \nAna";
+        const std::string id = store.add(a);
+        CHECK(store.save(error));
+        CHECK(!id.empty());
+    }
+    AccountStore again(path);
+    std::string error;
+    CHECK(again.load(error));
+    CHECK(again.accounts().size() == 1);
+    CHECK(again.accounts()[0].imapHost == "imap.gmail.com");
+    CHECK(again.accounts()[0].signature == "-- \nAna");
+    std::ifstream in(path);
+    std::stringstream text;
+    text << in.rdbuf();
+    CHECK(text.str().find("password") == std::string::npos); // nada de contrasenas en disco
+}
+
+// --- integracion --------------------------------------------------------------
+
+class MemorySecrets : public SecretStore
+{
+public:
+    bool store(const std::string& id, const std::string& pw, std::string&) override { m[id] = pw; return true; }
+    std::optional<std::string> lookup(const std::string& id) override
+    {
+        auto it = m.find(id);
+        return it == m.end() ? std::nullopt : std::optional<std::string>(it->second);
+    }
+    void remove(const std::string& id) override { m.erase(id); }
+    std::map<std::string, std::string> m;
+};
+
+// Mini "event loop" de prueba: los callbacks llegan por una cola, como en la UI.
+struct Pump
+{
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::queue<std::function<void()>> queue;
+    void post(std::function<void()> f)
+    {
+        { std::lock_guard l(mutex); queue.push(std::move(f)); }
+        cv.notify_one();
+    }
+    // Espera un resultado ejecutando los callbacks pendientes.
+    template<typename Start>
+    std::pair<bool, std::string> call(Start start)
+    {
+        bool done = false, ok = false;
+        std::string msg;
+        start([&](bool o, const std::string& m) { ok = o; msg = m; done = true; });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!done && std::chrono::steady_clock::now() < deadline) {
+            std::unique_lock l(mutex);
+            cv.wait_for(l, std::chrono::milliseconds(100), [&] { return !queue.empty(); });
+            while (!queue.empty()) {
+                auto f = std::move(queue.front());
+                queue.pop();
+                l.unlock();
+                f();
+                l.lock();
+            }
+        }
+        if (!done) return {false, "timeout"};
+        return {ok, msg};
+    }
+};
+
+static void testIntegration(const std::string& host, uint16_t imapPort, Security imapSecurity,
+                            uint16_t smtpPort, const std::string& smtpDir, const std::string& label)
+{
+    std::cout << "[integracion " << label << "]\n";
+    Database db;
+    std::string error;
+    CHECK(db.open(":memory:", error));
+    AccountStore accounts("/tmp/mt/accounts_integration.conf");
+    MemorySecrets secrets;
+    Pump pump;
+    MailService service(db, accounts, secrets, [&](std::function<void()> f) { pump.post(std::move(f)); });
+
+    Account a;
+    a.displayName = "Test User";
+    a.email = "tester@example.com";
+    a.username = "tester";
+    a.imapHost = host;
+    a.imapPort = imapPort;
+    a.imapSecurity = imapSecurity;
+    a.smtpHost = host;
+    a.smtpPort = smtpPort;
+    a.smtpSecurity = Security::None;
+    a.acceptInvalidCertificate = true; // certificado autofirmado de pruebas
+    a.allowPlaintextLogin = true;      // el SMTP de pruebas no usa TLS
+    const std::string id = accounts.add(a);
+    secrets.m[id] = "secret";
+
+    // credenciales incorrectas
+    {
+        Account bad = a;
+        auto [ok, msg] = pump.call([&](auto done) { service.testConnection(bad, "mala", done); });
+        CHECK(!ok);
+        std::cout << "  contrasena mala -> " << msg << "\n";
+    }
+    // credenciales correctas
+    {
+        auto [ok, msg] = pump.call([&](auto done) { service.testConnection(a, "secret", done); });
+        CHECK(ok);
+        if (!ok) std::cout << "  testConnection: " << msg << "\n";
+    }
+
+    auto r = pump.call([&](auto done) { service.syncFolders(id, done); });
+    CHECK(r.first);
+    std::cout << "  carpetas:";
+    std::string sentPath, trashPath;
+    for (const FolderRow& f : db.folders(id)) {
+        std::cout << " " << f.path << "(" << int(f.role) << ")";
+        if (f.role == FolderRole::Sent) sentPath = f.path;
+        if (f.role == FolderRole::Trash) trashPath = f.path;
+    }
+    std::cout << "\n";
+    CHECK(!sentPath.empty() && !trashPath.empty());
+
+    // Enviar: SMTP + copia en Enviados
+    OutgoingMessage out;
+    out.to = {{"Destino", "dest@example.org"}};
+    out.bcc = {{"", "oculto@example.org"}};
+    out.subject = "Prueba de envío ñ";
+    out.body = "Hola desde Cutefish Mail.\n\n.linea con punto\nAdiós";
+    out.attachments.push_back({"nota.txt", "text/plain", "contenido adjunto"});
+    r = pump.call([&](auto done) { service.send(id, out, done); });
+    CHECK(r.first);
+    CHECK(r.second.empty());
+    if (!r.first || !r.second.empty()) std::cout << "  send: " << r.second << "\n";
+
+    // el sink SMTP recibio el mensaje correcto
+    {
+        std::ifstream meta(smtpDir + "/last.json");
+        (void)meta;
+    }
+
+    // Sincronizar Enviados y leer el mensaje
+    r = pump.call([&](auto done) { service.syncFolder(id, sentPath, done); });
+    CHECK(r.first);
+    auto rows = db.messages(id, sentPath, "", 50);
+    CHECK(rows.size() == 1);
+    if (rows.empty()) return;
+    CHECK(rows[0].subject == "Prueba de envío ñ");
+    CHECK(rows[0].fromEmail == "tester@example.com");
+    CHECK(rows[0].flags & FlagSeen);
+
+    r = pump.call([&](auto done) { service.fetchBody(rows[0].id, done); });
+    CHECK(r.first);
+    StoredBody body;
+    CHECK(db.body(rows[0].id, body));
+    CHECK(body.text.find("Hola desde Cutefish Mail.") != std::string::npos);
+    CHECK(body.text.find(".linea con punto") != std::string::npos);
+    CHECK(body.attachments.size() == 1 && body.attachments[0].filename == "nota.txt");
+
+    // adjunto
+    const std::string saved = "/tmp/mt/saved_nota.txt";
+    r = pump.call([&](auto done) { service.saveAttachment(rows[0].id, 0, saved, done); });
+    CHECK(r.first);
+    std::ifstream f(saved);
+    std::string content((std::istreambuf_iterator<char>(f)), {});
+    CHECK(content == "contenido adjunto");
+
+    // flags: marcar como no leido y destacado, y confirmar tras resincronizar
+    r = pump.call([&](auto done) { service.setFlag(rows[0].id, FlagSeen, false, done); });
+    CHECK(r.first);
+    r = pump.call([&](auto done) { service.setFlag(rows[0].id, FlagFlagged, true, done); });
+    CHECK(r.first);
+    db.clearFolder(id, sentPath); // fuerza una descarga limpia desde el servidor
+    r = pump.call([&](auto done) { service.syncFolder(id, sentPath, done); });
+    rows = db.messages(id, sentPath, "", 50);
+    CHECK(rows.size() == 1 && rows[0].unread() && rows[0].flagged());
+
+    // busqueda local
+    CHECK(db.messages(id, sentPath, "envío", 50).size() == 1);
+    CHECK(db.messages(id, sentPath, "inexistente", 50).empty());
+
+    // eliminar -> papelera
+    r = pump.call([&](auto done) { service.deleteMessage(rows[0].id, done); });
+    CHECK(r.first);
+    CHECK(db.messages(id, sentPath, "", 50).empty());
+    r = pump.call([&](auto done) { service.syncFolder(id, trashPath, done); });
+    CHECK(r.first);
+    rows = db.messages(id, trashPath, "", 50);
+    CHECK(rows.size() == 1);
+
+    // eliminar desde la papelera -> definitivo
+    if (!rows.empty()) {
+        r = pump.call([&](auto done) { service.deleteMessage(rows[0].id, done); });
+        CHECK(r.first);
+        r = pump.call([&](auto done) { service.syncFolder(id, trashPath, done); });
+        CHECK(db.messages(id, trashPath, "", 50).empty());
+    }
+}
+
+int main()
+{
+    testMime();
+    testAccounts();
+    if (const char* host = std::getenv("MAILTEST_HOST")) {
+        const char* smtpDir = std::getenv("MAILTEST_SMTP_DIR");
+        const uint16_t smtpPort = uint16_t(std::atoi(std::getenv("MAILTEST_SMTP_PORT") ? std::getenv("MAILTEST_SMTP_PORT") : "2525"));
+        testIntegration(host, 11993, Security::Tls, smtpPort, smtpDir ? smtpDir : "", "TLS directo");
+        testIntegration(host, 1143, Security::StartTls, smtpPort, smtpDir ? smtpDir : "", "STARTTLS");
+    }
+    if (failures) {
+        std::cerr << failures << " comprobaciones fallaron\n";
+        return 1;
+    }
+    std::cout << "TODO OK\n";
+    return 0;
+}

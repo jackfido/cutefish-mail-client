@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(cutefish-mail
-    VERSION 0.1
+    VERSION 0.2
     DESCRIPTION "Cliente de correo nativo para Cutefish"
     LANGUAGES CXX
 )
@@ -15,13 +15,49 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
-# Requiere el toolkit compilado e instalado (cmake --install), o pasa
-# -DCMAKE_PREFIX_PATH=/ruta/donde/lo/instalaste
-find_package(CutefishToolkit REQUIRED)
+option(CUTEFISH_MAIL_BUILD_APP "Compilar la interfaz (requiere cutefish-toolkit)" ON)
+option(CUTEFISH_MAIL_BUILD_TESTS "Compilar las pruebas de la capa core" ON)
 
-add_executable(cutefish-mail
-    src/main.cpp
+find_package(PkgConfig REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(SQLite3 REQUIRED)
+find_package(Threads REQUIRED)
+pkg_check_modules(LIBSECRET REQUIRED IMPORTED_TARGET libsecret-1)
+
+# --- capa core: IMAP, SMTP, MIME, SQLite, llavero (sin dependencias de UI) ---
+add_library(mailcore STATIC
+    core/net.cpp
+    core/mime.cpp
+    core/imap.cpp
+    core/smtp.cpp
+    core/database.cpp
+    core/account.cpp
+    core/service.cpp
 )
-target_link_libraries(cutefish-mail PRIVATE Cutefish::Toolkit)
+target_include_directories(mailcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)
+target_compile_options(mailcore PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+target_link_libraries(mailcore PUBLIC
+    OpenSSL::SSL OpenSSL::Crypto SQLite::SQLite3 PkgConfig::LIBSECRET Threads::Threads)
 
-install(TARGETS cutefish-mail RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+# --- pruebas -------------------------------------------------------------------
+if(CUTEFISH_MAIL_BUILD_TESTS)
+    enable_testing()
+    add_executable(core_test tests/core_test.cpp)
+    target_link_libraries(core_test PRIVATE mailcore)
+    add_test(NAME core_unit COMMAND core_test)
+endif()
+
+# --- aplicacion ------------------------------------------------------------------
+if(CUTEFISH_MAIL_BUILD_APP)
+    find_package(CutefishToolkit REQUIRED)
+
+    add_executable(cutefish-mail
+        src/main.cpp
+        src/app_controller.cpp
+    )
+    target_include_directories(cutefish-mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(cutefish-mail PRIVATE mailcore Cutefish::Toolkit)
+
+    install(TARGETS cutefish-mail RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES data/cutefish-mail.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()

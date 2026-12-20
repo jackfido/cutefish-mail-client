@@ -1,16 +1,16 @@
-// Panel central: busqueda + lista de mensajes.
+// Panel central: busqueda, lista de mensajes y menu contextual.
 #pragma once
 
-#include <algorithm>
-#include <cctype>
 #include <functional>
+#include <memory>
 #include <string>
-#include <vector>
 
-#include "mail_data.h"
+#include "actions.h"
+#include "app_controller.h"
 #include "ui/label.h"
 #include "ui/layout.h"
 #include "ui/list_view.h"
+#include "ui/menu.h"
 #include "ui/painter.h"
 #include "ui/search_field.h"
 #include "ui/theme.h"
@@ -20,40 +20,50 @@ namespace mail {
 
 using namespace cutefish::ui;
 
-class MessageRow : public View
+class MessageRowView : public View
 {
 public:
-    std::function<void(size_t row)> onClicked;
+    std::function<void()> onClicked;
+    std::function<void(PointF windowPosition)> onContextMenu;
 
-    MessageRow()
+    MessageRowView()
         : m_from(addChild<Label>())
         , m_date(addChild<Label>())
         , m_subject(addChild<Label>())
-        , m_preview(addChild<Label>())
+        , m_flag(addChild<Label>("★"))
     {
-        m_from->setWeight(600);
         m_date->setTextAlignment(Label::TextAlignment::Right);
         m_date->setFontSize(12);
-        m_preview->setFontSize(12);
+        m_flag->setTextAlignment(Label::TextAlignment::Right);
+        m_flag->setFontSize(12);
     }
 
-    void bind(const Message& message, size_t row, bool selected)
+    void bind(const mailcore::MessageRow& message, bool selected, bool showRecipient)
     {
-        m_row = row;
-        m_unread = message.unread;
         m_selected = selected;
-        m_from->setText(message.from);
-        m_date->setText(message.date);
-        m_subject->setText(message.subject);
-        m_preview->setText(message.preview);
+        m_unread = message.unread();
+
+        std::string who;
+        if (showRecipient) {
+            const auto to = mailcore::parseAddressList(message.toList);
+            who = to.empty() ? "(sin destinatario)" : "Para: " + to.front().display();
+        } else {
+            who = message.fromName.empty() ? message.fromEmail : message.fromName;
+        }
+        m_from->setText(who);
+        m_date->setText(formatDate(message.date, false));
+        m_subject->setText(message.subject.empty() ? "(sin asunto)" : message.subject);
+        m_flag->setVisible(message.flagged());
 
         const Theme& theme = Theme::current();
         const Color main = selected ? theme.highlightedText : theme.text;
         const Color dim = selected ? theme.highlightedText : theme.disabledText;
         m_from->setColor(main);
-        m_subject->setColor(main);
+        m_from->setWeight(m_unread ? 700 : 400);
+        m_subject->setColor(dim);
+        m_subject->setWeight(m_unread ? 600 : 400);
         m_date->setColor(dim);
-        m_preview->setColor(dim);
+        m_flag->setColor(selected ? theme.highlightedText : theme.highlight);
         requestPaint();
     }
 
@@ -63,120 +73,123 @@ protected:
     void layout() override
     {
         const double w = geometry().width;
-        const double dateWidth = 56;
-        m_from->setGeometry({22, 8, w - 22 - dateWidth - 20, 20});
-        m_date->setGeometry({w - dateWidth - 12, 8, dateWidth, 20});
-        m_subject->setGeometry({22, 29, w - 34, 20});
-        m_preview->setGeometry({22, 50, w - 34, 18});
+        m_from->setGeometry({22, 10, w - 22 - 70, 20});
+        m_date->setGeometry({w - 62, 10, 50, 20});
+        m_subject->setGeometry({22, 32, w - 22 - 34, 20});
+        m_flag->setGeometry({w - 34, 32, 22, 20});
     }
 
     void paint(Painter& painter) override
     {
         const Theme& theme = Theme::current();
-        const RectF card = localRect().adjusted(6, 2, -6, -2);
         if (m_selected)
-            painter.fillRoundedRect(card, 10, theme.highlight);
-        else if (m_unread)
-            painter.fillEllipse({10, 14, 8, 8}, theme.highlight);
-        if (m_unread && m_selected)
-            painter.fillEllipse({10, 14, 8, 8}, theme.highlightedText);
+            painter.fillRoundedRect(localRect().adjusted(6, 2, -6, -2), 10, theme.highlight);
+        if (m_unread)
+            painter.fillEllipse({10, 16, 8, 8}, m_selected ? theme.highlightedText : theme.highlight);
+    }
+
+    void pointerPress(const PointerEvent& event) override
+    {
+        if (event.button == MouseButton::Right) {
+            if (onClicked)
+                onClicked();
+            if (onContextMenu)
+                onContextMenu(mapToWindow(event.position));
+        }
     }
 
     void pointerRelease(const PointerEvent& event) override
     {
-        if (localRect().contains(event.position) && onClicked)
-            onClicked(m_row);
+        if (event.button == MouseButton::Left && localRect().contains(event.position) && onClicked)
+            onClicked();
     }
 
 private:
     Label* m_from;
     Label* m_date;
     Label* m_subject;
-    Label* m_preview;
-    size_t m_row = 0;
-    bool m_unread = false;
+    Label* m_flag;
     bool m_selected = false;
+    bool m_unread = false;
 };
 
 class MessageListPanel : public Column
 {
 public:
-    // Recibe el mensaje elegido (nullptr si no hay).
-    std::function<void(const Message*)> onMessageSelected;
-
-    MessageListPanel()
+    MessageListPanel(AppController& controller, Actions& actions)
+        : m_controller(controller)
+        , m_actions(actions)
     {
         setMargins({10, 8, 10, 0});
         setSpacing(8);
 
         m_search = addChild<SearchField>("Buscar");
         m_search->setLayoutHints({.fillWidth = true});
-        m_search->onTextChanged = [this] { applyFilter(); };
+        m_search->onTextChanged = [this] { m_controller.setSearch(m_search->text()); };
 
         m_list = addChild<ListView>();
         m_list->setLayoutHints({.fillWidth = true, .fillHeight = true});
-        m_list->setRowHeight(76);
-        m_list->createItem = [this] {
-            auto row = std::make_unique<MessageRow>();
-            row->onClicked = [this](size_t index) { select(index); };
-            return row;
-        };
+        m_list->setRowHeight(62);
+        m_list->createItem = [] { return std::make_unique<MessageRowView>(); };
         m_list->bindItem = [this](View* item, size_t row) {
-            static_cast<MessageRow*>(item)->bind(*m_visible[row], row, row == m_selected);
+            auto* view = static_cast<MessageRowView*>(item);
+            const mailcore::MessageRow& message = m_controller.messages()[row];
+            const auto selected = m_controller.selected();
+            view->bind(message, selected && selected->id == message.id, m_showRecipient);
+            view->onClicked = [this, id = message.id] { m_controller.openMessage(id); };
+            view->onContextMenu = [this](PointF at) { showContextMenu(at); };
         };
+
+        m_empty = addChild<Label>("Sin mensajes");
+        m_empty->setColor(Theme::current().disabledText);
+        m_empty->setTextAlignment(Label::TextAlignment::Center);
+        m_empty->setLayoutHints({.fillWidth = true});
+
+        m_menu = std::make_unique<Menu>();
+        m_menu->addItem("Responder", [this] { call(m_actions.reply); });
+        m_menu->addItem("Responder a todos", [this] { call(m_actions.replyAll); });
+        m_menu->addItem("Reenviar", [this] { call(m_actions.forward); });
+        m_menu->addSeparator();
+        m_menu->addItem("Marcar como leído / no leído", [this] { call(m_actions.toggleRead); });
+        m_menu->addItem("Destacar / quitar destacado", [this] { call(m_actions.toggleFlagged); });
+        m_menu->addSeparator();
+        m_menu->addItem("Eliminar", [this] { call(m_actions.remove); });
     }
 
-    void setMessages(const std::vector<Message>* messages)
+    void update()
     {
-        m_all = messages;
-        m_search->setText({});
-        applyFilter();
+        m_showRecipient = false;
+        for (const mailcore::FolderRow& f : m_controller.folders())
+            if (f.path == m_controller.currentFolder())
+                m_showRecipient = f.role == mailcore::FolderRole::Sent || f.role == mailcore::FolderRole::Drafts;
+        m_list->setRowCount(m_controller.messages().size());
+        m_list->reload();
+        m_empty->setVisible(m_controller.messages().empty());
     }
+
+    // Solo refresca el resaltado (cambio de seleccion).
+    void refreshSelection() { m_list->reload(); }
 
 private:
-    static std::string lower(std::string text)
+    static void call(const std::function<void()>& action)
     {
-        std::transform(text.begin(), text.end(), text.begin(),
-                       [](unsigned char c) { return std::tolower(c); });
-        return text;
+        if (action)
+            action();
     }
 
-    void applyFilter()
+    void showContextMenu(PointF windowPosition)
     {
-        const std::string needle = lower(m_search->text());
-        m_visible.clear();
-        if (m_all) {
-            for (const Message& message : *m_all) {
-                if (needle.empty() || lower(message.from).find(needle) != std::string::npos
-                    || lower(message.subject).find(needle) != std::string::npos
-                    || lower(message.body).find(needle) != std::string::npos)
-                    m_visible.push_back(&message);
-            }
-        }
-        m_selected = kNone;
-        m_list->setRowCount(m_visible.size());
-        m_list->reload();
-        if (onMessageSelected)
-            onMessageSelected(nullptr);
+        if (Window* w = window())
+            m_menu->popup(w, windowPosition);
     }
 
-    void select(size_t index)
-    {
-        if (index >= m_visible.size())
-            return;
-        m_selected = index;
-        m_list->reload();
-        if (onMessageSelected)
-            onMessageSelected(m_visible[index]);
-    }
-
-    static constexpr size_t kNone = static_cast<size_t>(-1);
-
+    AppController& m_controller;
+    Actions& m_actions;
     SearchField* m_search;
     ListView* m_list;
-    const std::vector<Message>* m_all = nullptr;
-    std::vector<const Message*> m_visible;
-    size_t m_selected = kNone;
+    Label* m_empty;
+    std::unique_ptr<Menu> m_menu;
+    bool m_showRecipient = false;
 };
 
 } // namespace mail

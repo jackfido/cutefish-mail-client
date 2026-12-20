@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Correo
+Name[en]=Mail
+Comment=Cliente de correo para Cutefish
+Exec=cutefish-mail
+Icon=mail-client
+Categories=Network;Email;
+StartupNotify=true

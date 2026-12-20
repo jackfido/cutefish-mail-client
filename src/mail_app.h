@@ -1,0 +1,290 @@
+// Ventana principal y coordinacion de dialogos, menus y ventanas de redaccion.
+#pragma once
+
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <vector>
+
+#include "account_dialog.h"
+#include "actions.h"
+#include "app_controller.h"
+#include "compose_window.h"
+#include "message_list.h"
+#include "reader.h"
+#include "sidebar.h"
+#include "ui/application.h"
+#include "ui/button.h"
+#include "ui/dialog_window.h"
+#include "ui/keys.h"
+#include "ui/label.h"
+#include "ui/layout.h"
+#include "ui/menu.h"
+#include "ui/sidebar_divider.h"
+#include "ui/toast.h"
+#include "ui/window.h"
+#include "ui/window_header.h"
+
+namespace mail {
+
+using namespace cutefish::ui;
+
+class MailView : public Column
+{
+public:
+    static constexpr double kSidebarMin = 150;
+    static constexpr double kSidebarMax = 300;
+    static constexpr double kSidebarDefault = 200;
+
+    MailView(AppController& controller, Actions& actions)
+    {
+        auto* header = addChild<WindowHeader>();
+        header->setLayoutHints({.fillWidth = true});
+        auto* title = header->setContent<Label>("Correo");
+        title->setWeight(600);
+        title->setTextAlignment(Label::TextAlignment::Center);
+        title->setVerticallyCentered(true);
+
+        auto* toolbar = addChild<Row>();
+        toolbar->setMargins({12, 6, 12, 6});
+        toolbar->setSpacing(8);
+        toolbar->setLayoutHints({.fillWidth = true});
+        auto* compose = toolbar->addChild<Button>("Nuevo mensaje");
+        compose->onClicked = [&actions] { if (actions.newMessage) actions.newMessage(); };
+        auto* refresh = toolbar->addChild<Button>("Actualizar");
+        refresh->onClicked = [&actions] { if (actions.refresh) actions.refresh(); };
+        toolbar->addStretch();
+        m_busy = toolbar->addChild<Label>();
+        m_busy->setFontSize(12);
+        m_busy->setColor(Theme::current().disabledText);
+
+        auto* body = addChild<Row>();
+        body->setLayoutHints({.fillWidth = true, .fillHeight = true});
+
+        m_sidebar = body->addChild<Sidebar>(controller);
+        m_sidebar->setLayoutHints({.fillHeight = true, .preferredWidth = kSidebarDefault});
+
+        auto* divider = body->addChild<SidebarDivider>(kSidebarMin, kSidebarMax, kSidebarDefault);
+        divider->setLayoutHints({.fillHeight = true, .preferredWidth = SidebarDivider::kWidth});
+        divider->onResized = [this](double width) {
+            m_sidebar->setLayoutHints({.fillHeight = true, .preferredWidth = width});
+        };
+
+        m_list = body->addChild<MessageListPanel>(controller, actions);
+        m_list->setLayoutHints({.fillHeight = true, .preferredWidth = 340});
+
+        m_reader = body->addChild<Reader>(controller, actions);
+        m_reader->setLayoutHints({.fillWidth = true, .fillHeight = true});
+    }
+
+    Sidebar* sidebar() const { return m_sidebar; }
+    MessageListPanel* list() const { return m_list; }
+    Reader* reader() const { return m_reader; }
+    void setBusy(bool busy) { m_busy->setText(busy ? "Sincronizando…" : ""); }
+
+private:
+    Sidebar* m_sidebar;
+    MessageListPanel* m_list;
+    Reader* m_reader;
+    Label* m_busy;
+};
+
+class MailApp
+{
+public:
+    MailApp(Application& application, AppController& controller)
+        : m_app(application)
+        , m_controller(controller)
+        , m_toast(&m_window)
+    {
+        buildActions();
+
+        m_window.setTitle("Correo");
+        m_window.setMinimumSize({880, 500});
+        m_window.resize({1180, 740});
+        auto view = std::make_unique<MailView>(m_controller, m_actions);
+        m_view = view.get();
+        m_window.setContentView(std::move(view));
+
+        buildMenu();
+        buildShortcuts();
+        wireController();
+        refreshAll();
+    }
+
+    void show()
+    {
+        m_window.show();
+        if (m_controller.accounts().empty())
+            openAccountDialog(std::nullopt);
+        else
+            m_controller.refresh();
+    }
+
+private:
+    void buildActions()
+    {
+        m_actions.newMessage = [this] { openCompose(m_controller.newDraft()); };
+        m_actions.refresh = [this] { m_controller.refresh(); };
+        m_actions.reply = [this] { if (auto d = m_controller.replyDraft(false)) openCompose(*d); };
+        m_actions.replyAll = [this] { if (auto d = m_controller.replyDraft(true)) openCompose(*d); };
+        m_actions.forward = [this] { if (auto d = m_controller.forwardDraft()) openCompose(*d); };
+        m_actions.toggleRead = [this] { m_controller.toggleRead(); };
+        m_actions.toggleFlagged = [this] { m_controller.toggleFlagged(); };
+        m_actions.remove = [this] { removeSelected(); };
+        m_actions.addAccount = [this] { openAccountDialog(std::nullopt); };
+        m_actions.editAccount = [this] {
+            if (auto a = m_controller.account(m_controller.currentAccount()))
+                openAccountDialog(*a);
+        };
+        m_actions.quit = [this] { m_app.quit(); };
+    }
+
+    template<typename F>
+    static std::function<void()> guarded(F& action)
+    {
+        return [&action] { if (action) action(); };
+    }
+
+    void buildMenu()
+    {
+        m_menu = std::make_unique<Menu>();
+
+        Menu* app = m_menu->addSubmenu("Correo");
+        app->setRole(MenuRole::Application);
+        app->addItem("Añadir cuenta…", guarded(m_actions.addAccount));
+        m_editAccountItem = app->addItem("Ajustes de la cuenta actual…", guarded(m_actions.editAccount));
+        app->addSeparator();
+        app->addItem("Salir", guarded(m_actions.quit), "Ctrl+Q");
+        m_appMenu = app;
+
+        Menu* mailbox = m_menu->addSubmenu("Buzón");
+        mailbox->addItem("Nuevo mensaje", guarded(m_actions.newMessage), "Ctrl+N");
+        mailbox->addItem("Actualizar", guarded(m_actions.refresh), "F5");
+
+        Menu* message = m_menu->addSubmenu("Mensaje");
+        m_messageMenu = message;
+        m_replyItem = message->addItem("Responder", guarded(m_actions.reply), "Ctrl+R");
+        m_replyAllItem = message->addItem("Responder a todos", guarded(m_actions.replyAll), "Ctrl+Shift+R");
+        m_forwardItem = message->addItem("Reenviar", guarded(m_actions.forward), "Ctrl+Shift+F");
+        message->addSeparator();
+        m_readItem = message->addItem("Marcar como leído / no leído", guarded(m_actions.toggleRead), "Ctrl+Shift+U");
+        m_flagItem = message->addItem("Destacar / quitar destacado", guarded(m_actions.toggleFlagged), "Ctrl+Shift+L");
+        message->addSeparator();
+        m_deleteItem = message->addItem("Eliminar", guarded(m_actions.remove), "Supr");
+
+        m_app.setMainMenu(m_menu.get());
+    }
+
+    void buildShortcuts()
+    {
+        const uint32_t ctrl = ControlModifier;
+        const uint32_t ctrlShift = ControlModifier | ShiftModifier;
+        constexpr uint32_t kF5 = 0xffc2;
+        m_window.addShortcut(ctrl, key::letter('n'), guarded(m_actions.newMessage));
+        m_window.addShortcut(0, kF5, guarded(m_actions.refresh));
+        m_window.addShortcut(ctrl, key::letter('r'), guarded(m_actions.reply));
+        m_window.addShortcut(ctrlShift, key::letter('r'), guarded(m_actions.replyAll));
+        m_window.addShortcut(ctrlShift, key::letter('f'), guarded(m_actions.forward));
+        m_window.addShortcut(ctrlShift, key::letter('u'), guarded(m_actions.toggleRead));
+        m_window.addShortcut(ctrlShift, key::letter('l'), guarded(m_actions.toggleFlagged));
+        m_window.addShortcut(0, key::Delete, guarded(m_actions.remove));
+        m_window.addShortcut(ctrl, key::letter('q'), guarded(m_actions.quit));
+    }
+
+    void wireController()
+    {
+        m_controller.onFoldersChanged = [this] { m_view->sidebar()->update(); };
+        m_controller.onMessagesChanged = [this] { m_view->list()->update(); };
+        m_controller.onSelectionChanged = [this] {
+            m_view->list()->refreshSelection();
+            m_view->reader()->update();
+            updateMenus();
+        };
+        m_controller.onAccountsChanged = [this] { refreshAll(); };
+        m_controller.onBusyChanged = [this](bool busy) { m_view->setBusy(busy); };
+        m_controller.onStatus = [this](const std::string& message, bool isError) {
+            if (!message.empty())
+                m_toast.show(isError ? "Error: " + message : message,
+                             isError ? Toast::Long : Toast::Normal);
+        };
+    }
+
+    void refreshAll()
+    {
+        m_view->sidebar()->update();
+        m_view->list()->update();
+        m_view->reader()->update();
+        updateMenus();
+    }
+
+    void updateMenus()
+    {
+        const bool has = m_controller.selected().has_value();
+        for (size_t item : {m_replyItem, m_replyAllItem, m_forwardItem, m_readItem, m_flagItem, m_deleteItem})
+            m_messageMenu->setItemEnabled(item, has);
+        m_appMenu->setItemEnabled(m_editAccountItem, !m_controller.currentAccount().empty());
+    }
+
+    void openCompose(ComposeDraft draft)
+    {
+        if (m_controller.accounts().empty()) {
+            openAccountDialog(std::nullopt);
+            return;
+        }
+        auto compose = std::make_unique<ComposeWindow>(m_controller, std::move(draft),
+                                                       [this](ComposeWindow* done) { discardCompose(done); });
+        compose->show();
+        m_composers.push_back(std::move(compose));
+    }
+
+    void discardCompose(ComposeWindow* done)
+    {
+        // se llama desde callbacks de la propia ventana: liberar en la siguiente vuelta del loop
+        m_app.loop().post([this, done] {
+            m_composers.erase(std::remove_if(m_composers.begin(), m_composers.end(),
+                                             [done](const auto& c) { return c.get() == done; }),
+                              m_composers.end());
+        });
+    }
+
+    void openAccountDialog(std::optional<mailcore::Account> existing)
+    {
+        m_accountDialog.reset();
+        m_accountDialog = std::make_unique<AccountDialog>(&m_window, m_controller, std::move(existing));
+        m_accountDialog->show();
+    }
+
+    void removeSelected()
+    {
+        if (!m_controller.selected())
+            return;
+        if (!m_controller.inTrash()) {
+            m_controller.deleteSelected();
+            return;
+        }
+        m_confirm = std::make_unique<ConfirmDialog>(&m_window, "¿Eliminar definitivamente?",
+                                                    "Este mensaje se borrará del servidor y no se podrá recuperar.");
+        m_confirm->setConfirmText("Eliminar");
+        m_confirm->setDestructive(true);
+        m_confirm->onAccepted = [this] { m_controller.deleteSelected(); };
+        m_confirm->show();
+    }
+
+    Application& m_app;
+    AppController& m_controller;
+    Actions m_actions;
+    Window m_window;
+    Toast m_toast;
+    MailView* m_view = nullptr;
+    std::unique_ptr<Menu> m_menu;
+    Menu* m_appMenu = nullptr;
+    Menu* m_messageMenu = nullptr;
+    size_t m_editAccountItem = 0, m_replyItem = 0, m_replyAllItem = 0, m_forwardItem = 0, m_readItem = 0,
+           m_flagItem = 0, m_deleteItem = 0;
+    std::vector<std::unique_ptr<ComposeWindow>> m_composers;
+    std::unique_ptr<AccountDialog> m_accountDialog;
+    std::unique_ptr<ConfirmDialog> m_confirm;
+};
+
+} // namespace mail
