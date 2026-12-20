@@ -56,6 +56,18 @@ tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
   parametros se pasan por valor y las filas copian su callback antes de invocarlo.
 - Las bases de datos existentes se migran solas (se conservan tus mensajes IMAP).
 
+## Novedades de la v4
+
+- **Cierre por `std::bad_alloc` al abrir Papelera**: la primera correccion (parametros por valor y copia de callbacks) fue
+  insuficiente. Se encontro que la ruta de datos entregaba **UTF-8 invalido** a los widgets de texto (asuntos y remitentes
+  crudos de spam, tipicos de una Papelera). Ahora todo texto de la red y de la cache pasa por `sanitizeUtf8` (bytes
+  invalidos -> U+FFFD, controles fuera) y se acota (`clampUtf8`): asunto 500 B, nombres 200 B, fechas imposibles descartadas,
+  cuerpos de mas de 2 MB truncados al mostrarlos. La cache creada por versiones anteriores tambien se sanea al leerla.
+- **Rastreo automatico de fallos**: si la aplicacion termina por una excepcion o senal fatal, escribe la pila de llamadas
+  (con nombres de funcion) en la terminal y en `~/.local/state/cutefish/mail/mail.log`. Para un fallo reproducible tambien:
+  `gdb -batch -ex run -ex bt --args ./build/cutefish-mail`.
+- **Icono**: buzon con un pecesito, en `data/icons/hicolor` (SVG + PNG de 16 a 512 px), instalado por CMake y enlazado desde el `.desktop`.
+
 ## Contrasenas
 
 Las contrasenas **nunca** se guardan en disco: van al llavero (libsecret).

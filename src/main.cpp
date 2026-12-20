@@ -11,6 +11,7 @@ using namespace cutefish::ui;
 
 int main(int argc, char** argv)
 {
+    mailcore::installCrashHandler();
     Application application(argc, argv);
     application.setApplicationId("cutefish-mail");
 

@@ -77,6 +77,9 @@ if(CUTEFISH_MAIL_BUILD_APP)
     )
     target_include_directories(cutefish-mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(cutefish-mail PRIVATE mailcore Cutefish::Toolkit)
+    # simbolos exportados: el rastreo de fallos muestra nombres de funcion en lugar de direcciones
+    set_target_properties(cutefish-mail PROPERTIES ENABLE_EXPORTS ON)
+    target_compile_options(cutefish-mail PRIVATE -g1 -fno-omit-frame-pointer)
 
     if(_mail_webkit)
         pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0)
@@ -95,4 +98,6 @@ if(CUTEFISH_MAIL_BUILD_APP)
 
     install(TARGETS cutefish-mail RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(FILES data/cutefish-mail.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    # icono (buzon con pecesito) en el tema hicolor, todos los tamanos
+    install(DIRECTORY data/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
 endif()

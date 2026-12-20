@@ -35,6 +35,12 @@ struct ParsedMessage
     std::vector<Attachment> attachments;
 };
 
+// Texto que viene de la red: puede traer bytes invalidos, controles o tamanos absurdos.
+// Los widgets de texto de la interfaz solo deben recibir UTF-8 valido y acotado.
+std::string sanitizeUtf8(std::string_view text);                 // bytes invalidos -> U+FFFD, controles -> espacio
+std::string clampUtf8(std::string text, size_t maxBytes);       // recorta en limite de caracter y agrega "..."
+bool isValidUtf8(std::string_view text);
+
 // --- utilidades -----------------------------------------------------------
 std::string decodeHeader(std::string_view value); // RFC 2047 -> UTF-8
 std::string encodeHeader(std::string_view value); // UTF-8 -> =?UTF-8?B?...?=

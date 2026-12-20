@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <sqlite3.h>
 #include <sys/stat.h>
 
 #include "html.h"
@@ -131,6 +132,55 @@ static void testHtml()
     CHECK(!has(m.html, "cid:"));
     CHECK(m.attachments.empty()); // ya se ve dentro del mensaje
     CHECK(has(prepareHtml(m.html, false).html, "data:image/png;base64,SG9sYQ=="));
+}
+
+static void testSanitize()
+{
+    CHECK(isValidUtf8("Hola ñandú 日本 👋"));
+    CHECK(!isValidUtf8("\xff\xfe\xe4 spam"));
+    CHECK(!isValidUtf8("\xc0\xaf"));                 // sobrelargo
+    CHECK(!isValidUtf8("\xed\xa0\x80"));            // sustituto UTF-16
+    CHECK(!isValidUtf8("\xe4\xbd"));                 // truncado
+    const std::string clean = sanitizeUtf8("a\xff" "b\xe4\xbd" "c\x01\x00" "d\tE");
+    CHECK(isValidUtf8(clean));
+    CHECK(clean.find("a\xEF\xBF\xBD" "b") == 0);   // un byte invalido -> un U+FFFD
+    CHECK(clean.find('\x01') == std::string::npos && clean.find('\0') == std::string::npos);
+    CHECK(sanitizeUtf8("ñandú 👋") == "ñandú 👋");   // lo valido no cambia
+    const std::string cut = clampUtf8(std::string(10, 'a') + "ñ" + std::string(10, 'b'), 11);
+    CHECK(isValidUtf8(cut) && cut.size() <= 14);        // no parte la ñ por la mitad
+
+    // cabeceras crudas de spam: nada invalido ni desmesurado llega al resultado
+    const ParsedMessage m = parseHeaders(std::string("From: =?x-unknown?B?/+/+?= <a@b.com>\r\nSubject: \xff\xfe\xe4 crudo ")
+                                         + std::string(5000, 'Z') + "\r\nDate: Mon, 1 Jan 99999 00:00:00 +0000\r\n\r\n");
+    CHECK(isValidUtf8(m.subject) && m.subject.size() <= 503);
+    CHECK(!m.from.empty() && isValidUtf8(m.from[0].name));
+    CHECK(m.date == 0);                                 // fecha imposible descartada
+    CHECK(isValidUtf8(parseMessage("From: a@b.c\r\nContent-Type: text/plain\r\n\r\ncuerpo \xff invalido\r\n").text));
+
+    // cache creada por una version anterior, con bytes invalidos ya guardados
+    const std::string path = "/tmp/mt/legacy_sanitize.db";
+    std::remove(path.c_str());
+    std::string error;
+    {
+        Database db;
+        CHECK(db.open(path, error));
+        db.insertLocalMessage("acct", "INBOX", "From: a@b.com\r\nSubject: limpio\r\n\r\nx\r\n", 0, 1000);
+    }
+    {
+        sqlite3* raw = nullptr;
+        sqlite3_open(path.c_str(), &raw);
+        sqlite3_exec(raw, "UPDATE messages SET subject=CAST(x'FFFEE4' AS TEXT)||'spam', from_name=CAST(x'C0AF' AS TEXT), "
+                          "date=99999999999999", nullptr, nullptr, nullptr);
+        sqlite3_close(raw);
+    }
+    Database again;
+    CHECK(again.open(path, error));
+    const auto rows = again.messages("acct", "INBOX", "", 10);
+    CHECK(rows.size() == 1);
+    if (!rows.empty()) {
+        CHECK(isValidUtf8(rows[0].subject) && isValidUtf8(rows[0].fromName));
+        CHECK(rows[0].date == 0);
+    }
 }
 
 static void testAccounts()
@@ -575,6 +625,7 @@ int main()
 {
     testMime();
     testHtml();
+    testSanitize();
     testAccounts();
     testSecretFallback();
     if (const char* host = std::getenv("MAILTEST_HOST")) {

@@ -1,7 +1,7 @@
 #include "service.h"
 
 #include <fstream>
-
+#include <algorithm>
 #include "log.h"
 #include "pop3.h"
 

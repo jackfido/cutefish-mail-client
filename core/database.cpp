@@ -28,10 +28,15 @@ public:
     bool step() { return sqlite3_step(m_stmt) == SQLITE_ROW; }
     void run() { sqlite3_step(m_stmt); }
     int64_t i(int col) const { return sqlite3_column_int64(m_stmt, col); }
+    // Todo texto leido de la cache pasa por el saneado: las bases creadas por versiones
+    // anteriores pueden contener bytes invalidos que romperian los widgets de texto.
     std::string s(int col) const
     {
         const unsigned char* t = sqlite3_column_text(m_stmt, col);
-        return t ? std::string(reinterpret_cast<const char*>(t), size_t(sqlite3_column_bytes(m_stmt, col))) : std::string();
+        if (!t)
+            return {};
+        const std::string_view view(reinterpret_cast<const char*>(t), size_t(sqlite3_column_bytes(m_stmt, col)));
+        return isValidUtf8(view) ? std::string(view) : sanitizeUtf8(view);
     }
 
 private:
@@ -52,12 +57,14 @@ void readMessage(Stmt& s, MessageRow& m)
     m.account = s.s(1);
     m.folder = s.s(2);
     m.uid = uint32_t(s.i(3));
-    m.fromName = s.s(4);
-    m.fromEmail = s.s(5);
-    m.toList = s.s(6);
-    m.ccList = s.s(7);
-    m.subject = s.s(8);
+    m.fromName = clampUtf8(s.s(4), 200);
+    m.fromEmail = clampUtf8(s.s(5), 320);
+    m.toList = clampUtf8(s.s(6), 2000);
+    m.ccList = clampUtf8(s.s(7), 2000);
+    m.subject = clampUtf8(s.s(8), 500);
     m.date = s.i(9);
+    if (m.date < 0 || m.date > 4102444800LL)
+        m.date = 0;
     m.messageId = s.s(10);
     m.inReplyTo = s.s(11);
     m.references = s.s(12);

@@ -306,6 +306,65 @@ bool isAscii(std::string_view text)
 
 // ---------------------------------------------------------------------------
 
+bool isValidUtf8(std::string_view s)
+{
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t c = uint8_t(s[i]);
+        size_t n;
+        uint32_t cp;
+        if (c < 0x80) { ++i; continue; }
+        else if (c >= 0xC2 && c <= 0xDF) { n = 2; cp = c & 0x1F; }
+        else if (c >= 0xE0 && c <= 0xEF) { n = 3; cp = c & 0x0F; }
+        else if (c >= 0xF0 && c <= 0xF4) { n = 4; cp = c & 0x07; }
+        else return false;
+        if (i + n > s.size()) return false;
+        for (size_t k = 1; k < n; ++k) {
+            if ((uint8_t(s[i + k]) & 0xC0) != 0x80) return false;
+            cp = (cp << 6) | (uint8_t(s[i + k]) & 0x3F);
+        }
+        if ((n == 3 && cp < 0x800) || (n == 4 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF))
+            return false;
+        i += n;
+    }
+    return true;
+}
+
+std::string sanitizeUtf8(std::string_view s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size();) {
+        const uint8_t c = uint8_t(s[i]);
+        if (c < 0x80) {
+            // controles (menos tab, salto de linea y retorno) se vuelven espacios; NUL incluido
+            out += (c < 0x20 && c != '\t' && c != '\n' && c != '\r') || c == 0x7F ? ' ' : char(c);
+            ++i;
+            continue;
+        }
+        size_t n = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 ? 2 : 0;
+        if (n && i + n <= s.size() && isValidUtf8(s.substr(i, n))) {
+            out.append(s.substr(i, n));
+            i += n;
+        } else {
+            out += "\xEF\xBF\xBD"; // U+FFFD, un byte invalido a la vez
+            ++i;
+        }
+    }
+    return out;
+}
+
+std::string clampUtf8(std::string text, size_t maxBytes)
+{
+    if (text.size() <= maxBytes)
+        return text;
+    size_t cut = maxBytes;
+    while (cut > 0 && (uint8_t(text[cut]) & 0xC0) == 0x80)
+        --cut; // no partir un caracter
+    text.resize(cut);
+    text += "...";
+    return text;
+}
+
 std::string Address::formatted() const
 {
     return name.empty() ? email : name + " <" + email + ">";
@@ -662,11 +721,22 @@ ParsedMessage parseHeaders(std::string_view rawHeaders)
     m.to = parseAddressList(entity.header("to"));
     m.cc = parseAddressList(entity.header("cc"));
     m.replyTo = parseAddressList(entity.header("reply-to"));
-    m.subject = decodeHeader(entity.header("subject"));
+    m.subject = clampUtf8(sanitizeUtf8(decodeHeader(entity.header("subject"))), 500);
     m.date = parseDate(entity.header("date"));
-    m.messageId = entity.header("message-id");
-    m.inReplyTo = entity.header("in-reply-to");
-    m.references = entity.header("references");
+    m.messageId = clampUtf8(sanitizeUtf8(entity.header("message-id")), 300);
+    m.inReplyTo = clampUtf8(sanitizeUtf8(entity.header("in-reply-to")), 300);
+    m.references = clampUtf8(sanitizeUtf8(entity.header("references")), 4000);
+    for (auto* list : {&m.from, &m.to, &m.cc, &m.replyTo}) {
+        if (list->size() > 100)
+            list->resize(100);
+        for (Address& a : *list) {
+            a.name = clampUtf8(sanitizeUtf8(a.name), 200);
+            a.email = clampUtf8(sanitizeUtf8(a.email), 320);
+        }
+    }
+    // fechas imposibles (anio 99999, negativas...) no deben llegar a la interfaz
+    if (m.date < 0 || m.date > 4102444800LL) // 2100-01-01
+        m.date = 0;
     return m;
 }
 
@@ -679,6 +749,10 @@ ParsedMessage parseMessage(std::string_view raw)
     if (m.text.empty() && !m.html.empty())
         m.text = htmlToText(m.html);
     embedInlineImages(m);
+    m.text = sanitizeUtf8(m.text);
+    m.html = sanitizeUtf8(m.html);
+    for (Attachment& a : m.attachments)
+        a.filename = clampUtf8(sanitizeUtf8(a.filename), 255);
     return m;
 }
 

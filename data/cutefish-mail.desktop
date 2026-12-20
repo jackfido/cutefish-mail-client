@@ -4,6 +4,6 @@ Name=Correo
 Name[en]=Mail
 Comment=Cliente de correo para Cutefish
 Exec=cutefish-mail
-Icon=mail-client
+Icon=cutefish-mail
 Categories=Network;Email;
 StartupNotify=true

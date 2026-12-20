@@ -205,7 +205,11 @@ private:
         m_loadedKey = -1;
         showHtml(false);
         m_body->setVisible(true);
-        m_body->setText(body.text.empty() ? "(mensaje sin contenido de texto)" : body.text);
+        constexpr size_t kMaxShown = 2 * 1024 * 1024; // un cuerpo gigante no debe congelar ni agotar la memoria del widget
+        m_body->setText(body.text.empty() ? "(mensaje sin contenido de texto)"
+                        : body.text.size() > kMaxShown
+                            ? mailcore::clampUtf8(body.text, kMaxShown) + "\n\n[Mensaje truncado: demasiado largo para mostrarlo]"
+                            : body.text);
         m_remoteLabel->setVisible(false);
         m_loadRemote->setVisible(false);
         m_toggle->setText("Ver como HTML");
