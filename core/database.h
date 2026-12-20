@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,15 @@ public:
 
     void storeBody(int64_t id, const ParsedMessage& parsed);
     bool body(int64_t id, StoredBody& out);
+
+    // --- cuentas POP3 / carpetas locales -------------------------------------------------
+    // Guarda un mensaje completo (con su original) en una carpeta local. Devuelve su id.
+    int64_t insertLocalMessage(const std::string& account, const std::string& folder, const std::string& raw,
+                               int flags, int64_t fallbackDate);
+    bool rawMessage(int64_t id, std::string& raw);
+    void moveToFolder(int64_t id, const std::string& folder);
+    std::set<std::string> popSeen(const std::string& account);   // UIDLs ya descargados alguna vez
+    void markPopSeen(const std::string& account, const std::string& uidl);
 
     void removeAccount(const std::string& account);
 

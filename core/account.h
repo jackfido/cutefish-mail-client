@@ -10,12 +10,18 @@
 
 namespace mailcore {
 
+enum class Protocol { Imap, Pop3 };
+
 struct Account
 {
     std::string id; // identificador estable (se genera al crear)
     std::string displayName;
     std::string email;
     std::string username;
+    // Servidor de ENTRADA. Los campos conservan el prefijo "imap" por compatibilidad con
+    // configuraciones guardadas; con protocol == Pop3 son el host/puerto/seguridad POP3.
+    Protocol protocol = Protocol::Imap;
+    bool leaveOnServer = true; // solo POP3: no borrar del servidor lo descargado
     std::string imapHost;
     uint16_t imapPort = 993;
     Security imapSecurity = Security::Tls;

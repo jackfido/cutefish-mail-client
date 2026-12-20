@@ -31,6 +31,7 @@ add_library(mailcore STATIC
     core/html.cpp
     core/log.cpp
     core/imap.cpp
+    core/pop3.cpp
     core/smtp.cpp
     core/database.cpp
     core/account.cpp

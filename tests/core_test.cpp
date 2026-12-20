@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 
 #include "html.h"
+#include "pop3.h"
 #include "service.h"
 
 using namespace mailcore;
@@ -360,6 +361,216 @@ static void testIntegration(const std::string& host, uint16_t imapPort, Security
     }
 }
 
+// ---- POP3 -----------------------------------------------------------------------------
+
+static std::string makeMail(const std::string& subject, const std::string& id, bool withAttachment)
+{
+    OutgoingMessage m;
+    m.from = {"Remitente", "remitente@example.org"};
+    m.to = {{"Tester", "tester@example.com"}};
+    m.subject = subject;
+    m.body = "Cuerpo de " + subject + "\n.linea que empieza con punto\n";
+    if (withAttachment)
+        m.attachments.push_back({"datos.txt", "text/plain", "contenido adjunto POP"});
+    return buildMessage(m, id);
+}
+
+static int imapCount(const std::string& host)
+{
+    ImapClient c;
+    ImapOptions o;
+    o.host = host;
+    o.port = 11993;
+    o.security = Security::Tls;
+    o.acceptInvalidCertificate = true;
+    std::string error;
+    SelectInfo info;
+    if (!c.connect(o, error) || !c.login("tester", "secret", error) || !c.select("INBOX", info, error))
+        return -1;
+    c.logout();
+    return int(info.exists);
+}
+
+static void imapDeliver(const std::string& host, const std::string& raw)
+{
+    ImapClient c;
+    ImapOptions o;
+    o.host = host;
+    o.port = 11993;
+    o.security = Security::Tls;
+    o.acceptInvalidCertificate = true;
+    std::string error;
+    CHECK(c.connect(o, error) && c.login("tester", "secret", error) && c.append("INBOX", raw, 0, error));
+    c.logout();
+}
+
+static void testPop3(const std::string& host)
+{
+    std::cout << "[integracion POP3]\n";
+    CHECK(imapCount(host) == 0);
+    imapDeliver(host, makeMail("Primero", "<p1@x>", false));
+    imapDeliver(host, makeMail("Segundo con adjunto", "<p2@x>", true));
+    imapDeliver(host, makeMail("Tercero", "<p3@x>", false));
+    CHECK(imapCount(host) == 3);
+
+    Database db;
+    std::string error;
+    CHECK(db.open(":memory:", error));
+    AccountStore accounts("/tmp/mt/accounts_pop.conf");
+    MemorySecrets secrets;
+    Pump pump;
+    MailService service(db, accounts, secrets, [&](std::function<void()> f) { pump.post(std::move(f)); });
+
+    Account a;
+    a.displayName = "Pop Tester";
+    a.email = "tester@example.com";
+    a.username = "tester";
+    a.protocol = Protocol::Pop3;
+    a.leaveOnServer = true;
+    a.imapHost = host;
+    a.imapPort = 11995;
+    a.imapSecurity = Security::Tls;
+    a.smtpHost = host;
+    a.smtpPort = 2465;
+    a.smtpSecurity = Security::Tls;
+    const std::string id = accounts.add(a);
+    secrets.m[id] = "secret";
+
+    // credenciales
+    auto bad = pump.call([&](auto done) { service.testConnection(a, "mala", done); });
+    CHECK(!bad.first);
+    std::cout << "  contrasena mala -> " << bad.second.substr(0, 110) << "\n";
+    auto good = pump.call([&](auto done) { service.testConnection(a, "secret", done); });
+    CHECK(good.first);
+    if (!good.first) std::cout << "  testConnection: " << good.second << "\n";
+
+    // primera descarga
+    auto r = pump.call([&](auto done) { service.syncFolders(id, done); });
+    CHECK(r.first);
+    if (!r.first) std::cout << "  sync: " << r.second << "\n";
+    std::string sent, trash, inbox;
+    for (const FolderRow& f : db.folders(id)) {
+        if (f.role == FolderRole::Sent) sent = f.path;
+        if (f.role == FolderRole::Trash) trash = f.path;
+        if (f.role == FolderRole::Inbox) inbox = f.path;
+    }
+    CHECK(!sent.empty() && !trash.empty() && !inbox.empty());
+    auto rows = db.messages(id, inbox, "", 100);
+    CHECK(rows.size() == 3);
+    bool allUnread = true;
+    for (const MessageRow& m : rows) allUnread = allUnread && m.unread();
+    CHECK(allUnread);
+
+    // segunda sincronizacion: sin duplicados (UIDL)
+    r = pump.call([&](auto done) { service.syncFolders(id, done); });
+    CHECK(r.first);
+    CHECK(db.messages(id, inbox, "", 100).size() == 3);
+    CHECK(imapCount(host) == 3); // dejar copia: el servidor conserva todo
+
+    // lectura y adjunto, sin red
+    MessageRow withAtt;
+    for (const MessageRow& m : db.messages(id, inbox, "", 100))
+        if (m.subject == "Segundo con adjunto") withAtt = m;
+    CHECK(withAtt.id != 0);
+    r = pump.call([&](auto done) { service.fetchBody(withAtt.id, done); });
+    CHECK(r.first);
+    StoredBody body;
+    CHECK(db.body(withAtt.id, body));
+    CHECK(body.text.find("Cuerpo de Segundo con adjunto") != std::string::npos);
+    CHECK(body.text.find(".linea que empieza con punto") != std::string::npos); // dot-unstuffing correcto
+    CHECK(body.attachments.size() == 1 && body.attachments[0].filename == "datos.txt");
+    r = pump.call([&](auto done) { service.saveAttachment(withAtt.id, 0, "/tmp/mt/pop_adjunto.txt", done); });
+    CHECK(r.first);
+    {
+        std::ifstream f("/tmp/mt/pop_adjunto.txt");
+        std::string content((std::istreambuf_iterator<char>(f)), {});
+        CHECK(content == "contenido adjunto POP");
+    }
+
+    // banderas locales
+    r = pump.call([&](auto done) { service.setFlag(withAtt.id, FlagSeen, true, done); });
+    CHECK(r.first);
+    r = pump.call([&](auto done) { service.setFlag(withAtt.id, FlagFlagged, true, done); });
+    CHECK(r.first);
+    MessageRow after;
+    CHECK(db.message(withAtt.id, after) && !after.unread() && after.flagged());
+
+    // eliminar -> papelera local; eliminar de nuevo -> definitivo; nunca se vuelve a descargar
+    r = pump.call([&](auto done) { service.deleteMessage(withAtt.id, done); });
+    CHECK(r.first);
+    CHECK(db.messages(id, inbox, "", 100).size() == 2);
+    CHECK(db.messages(id, trash, "", 100).size() == 1);
+    auto inTrash = db.messages(id, trash, "", 100);
+    r = pump.call([&](auto done) { service.deleteMessage(inTrash[0].id, done); });
+    CHECK(r.first);
+    CHECK(db.messages(id, trash, "", 100).empty());
+    r = pump.call([&](auto done) { service.syncFolders(id, done); });
+    CHECK(r.first);
+    CHECK(db.messages(id, inbox, "", 100).size() == 2); // el borrado local no resucita
+    CHECK(db.messages(id, trash, "", 100).empty());
+
+    // llega uno nuevo: solo se descarga ese
+    imapDeliver(host, makeMail("Cuarto", "<p4@x>", false));
+    r = pump.call([&](auto done) { service.syncFolders(id, done); });
+    CHECK(r.first);
+    CHECK(db.messages(id, inbox, "", 100).size() == 3);
+
+    // envio: SMTP + copia en la carpeta local de Enviados
+    OutgoingMessage out;
+    out.to = {{"Destino", "dest@example.org"}};
+    out.subject = "Enviado desde POP";
+    out.body = "Hola desde una cuenta POP3";
+    r = pump.call([&](auto done) { service.send(id, out, done); });
+    CHECK(r.first);
+    CHECK(r.second.empty());
+    auto sentRows = db.messages(id, sent, "", 100);
+    CHECK(sentRows.size() == 1 && sentRows[0].subject == "Enviado desde POP");
+    if (!sentRows.empty()) {
+        r = pump.call([&](auto done) { service.fetchBody(sentRows[0].id, done); });
+        CHECK(r.first);
+        StoredBody sb;
+        CHECK(db.body(sentRows[0].id, sb) && sb.text.find("Hola desde una cuenta POP3") != std::string::npos);
+    }
+    CHECK(imapCount(host) == 4); // seguimos sin borrar nada del servidor
+
+    // STLS (puerto 110) con certificado verificado
+    {
+        Account s = a;
+        s.imapPort = 1110;
+        s.imapSecurity = Security::StartTls;
+        auto t = pump.call([&](auto done) { service.testConnection(s, "secret", done); });
+        CHECK(t.first);
+        if (!t.first) std::cout << "  STLS: " << t.second << "\n";
+    }
+
+    // puerto equivocado: un POP3 apuntando a IMAP
+    {
+        Pop3Client c;
+        Pop3Options o;
+        o.host = host;
+        o.port = 11993;
+        o.security = Security::Tls;
+        o.acceptInvalidCertificate = true;
+        std::string e;
+        CHECK(!c.connect(o, e));
+        CHECK(e.find("IMAP") != std::string::npos);
+        std::cout << "  IMAP en POP3 -> " << e.substr(0, 80) << "\n";
+    }
+
+    // cuenta que NO deja copia: descarga y borra del servidor
+    {
+        Account n = a;
+        n.leaveOnServer = false;
+        n.smtpPort = 2465;
+        const std::string id2 = accounts.add(n);
+        secrets.m[id2] = "secret";
+        r = pump.call([&](auto done) { service.syncFolders(id2, done); });
+        CHECK(r.first);
+        CHECK(db.messages(id2, "INBOX", "", 100).size() == 4); // trajo todo lo que habia
+        CHECK(imapCount(host) == 0);                           // y lo borro del servidor
+    }
+}
+
 int main()
 {
     testMime();
@@ -370,6 +581,8 @@ int main()
         // Casos "de laboratorio": certificado no verificado y SMTP sin TLS
         testIntegration(host, 11993, Security::Tls, 2525, Security::None, false, "laxo: IMAP TLS + SMTP plano");
         testIntegration(host, 1143, Security::StartTls, 2525, Security::None, false, "laxo: IMAP STARTTLS + SMTP plano");
+        if (std::getenv("MAILTEST_POP3"))
+            testPop3(host);
         // Casos reales: certificado verificado, como en Gmail/Outlook/etc.
         if (std::getenv("MAILTEST_STRICT")) {
             testIntegration(host, 11993, Security::Tls, 2587, Security::StartTls, true, "estricto: IMAP TLS + SMTP STARTTLS (587)");

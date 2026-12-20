@@ -78,8 +78,13 @@ protected:
 
     void pointerRelease(const PointerEvent& event) override
     {
-        if (localRect().contains(event.position) && onClicked)
-            onClicked();
+        // Copia local: la accion recarga la lista, que reasigna onClicked de esta misma fila
+        // y destruiria el closure que se esta ejecutando.
+        if (localRect().contains(event.position)) {
+            const auto action = onClicked;
+            if (action)
+                action();
+        }
     }
 
 private:

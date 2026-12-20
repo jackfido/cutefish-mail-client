@@ -39,6 +39,23 @@ tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
 - Campos del formulario se recortan (espacios), tiempo de conexion acotado a 10 s, y si OpenSSL no encuentra las CA del
   sistema se prueban las rutas habituales de Debian, Fedora, openSUSE y Alpine.
 
+## Novedades de la v3
+
+- **POP3 completo** (ademas de IMAP): SSL/TLS (995) y STARTTLS/STLS (110), CAPA, UIDL, RETR, DELE. En el formulario de cuenta
+  se elige "Protocolo". POP3 solo tiene buzon de entrada, asi que **Enviados, Borradores y Papelera son carpetas locales** de
+  esta aplicacion (no se comparten con Thunderbird ni con otros equipos).
+  - "Dejar una copia de los mensajes en el servidor" (activado por defecto, como en Thunderbird). Se recuerda por UIDL lo ya
+    descargado, asi que **nada se descarga dos veces**, ni siquiera lo que borres localmente. Desactivado, cada mensaje se
+    borra del servidor tras guardarse.
+  - Borrar un mensaje lo manda a la Papelera local; borrarlo ahi lo elimina de forma definitiva *solo de esta aplicacion*
+    (con "dejar copia" activo, el servidor no se toca).
+  - Cada sincronizacion descarga como maximo los 500 mensajes nuevos mas recientes; el resto llega en las siguientes.
+  - Sin UIDL en el servidor no se puede dejar copia sin duplicar: se avisa y se sugiere desactivarlo o usar IMAP.
+- **Corregido un cierre inesperado (`std::bad_alloc`) al cambiar de carpeta** (p. ej. Papelera): una accion de clic recargaba la
+  lista y, al hacerlo, destruia el propio callback que se estaba ejecutando, dejando una referencia colgante. Ahora los
+  parametros se pasan por valor y las filas copian su callback antes de invocarlo.
+- Las bases de datos existentes se migran solas (se conservan tus mensajes IMAP).
+
 ## Contrasenas
 
 Las contrasenas **nunca** se guardan en disco: van al llavero (libsecret).
@@ -110,5 +127,6 @@ y no hay un escritorio Cutefish donde probarlo). Si algo se ve mal, lo mas proba
 - Sin cutefish-webkit, el HTML se convierte a texto. Con WebKit no hay JavaScript (por diseno) ni seleccion/menu contextual propios en el visor.
 - Sin IMAP IDLE (se hace polling), sin hilos de conversacion, sin autocompletado de contactos, sin borradores automaticos, sin notificaciones de escritorio.
 - Al reenviar no se reenvian los adjuntos originales.
+- POP3: banderas (leido/destacado) y carpetas son locales; no hay sincronizacion de estado con el servidor.
 - Por carpeta se descargan las cabeceras de los ultimos 200 mensajes (configurable por cuenta: `syncWindow`) y se listan hasta 1000.
 - La UI se reviso contra los headers reales del toolkit pero **no se ha ejecutado** en un escritorio Cutefish; espera ajustes de layout.

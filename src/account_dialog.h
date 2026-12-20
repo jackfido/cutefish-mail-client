@@ -40,7 +40,11 @@ public:
         m_hint->setLayoutHints({.fillWidth = true});
         m_hint->setVisible(false);
 
-        addSection("Servidor de entrada (IMAP)");
+        addSection("Servidor de entrada");
+        auto* protocolRow = addFormRow(this, "Protocolo");
+        m_protocol = protocolRow->addChild<ComboBox>(std::vector<std::string>{"IMAP", "POP3"});
+        m_protocol->setLayoutHints({.fillWidth = true});
+        m_protocol->onActivated = [this](int) { protocolChanged(); };
         m_imapHost = addTextField(this, "Servidor");
         auto* imapRow = addFormRow(this, "Puerto / seguridad");
         m_imapPort = imapRow->addChild<TextField>();
@@ -62,6 +66,9 @@ public:
         auto* sigRow = addFormRow(this, "Firma");
         m_signature = sigRow->addChild<TextArea>();
         m_signature->setLayoutHints({.fillWidth = true, .preferredHeight = 64});
+        m_leave = addChild<CheckBox>("Dejar una copia de los mensajes en el servidor (POP3)");
+        m_leave->setChecked(true);
+        m_leave->setVisible(false);
         m_fileSecret = addChild<CheckBox>("Guardar la contraseña en un archivo local, sin cifrar (solo permisos del usuario)");
         m_fileSecret->setVisible(false); // solo aparece si el llavero del sistema falla
         m_insecure = addChild<CheckBox>("Aceptar certificados no verificados (servidores propios)");
@@ -94,10 +101,12 @@ public:
         // Puertos estandar: la seguridad habitual se ajusta sola (se puede cambiar despues)
         m_imapPort->onEditingFinished = [this] {
             const std::string p = trimmed(m_imapPort->text());
-            if (p == "993") m_imapSecurity->setCurrentIndex(0);
-            else if (p == "143") m_imapSecurity->setCurrentIndex(1);
-            else if (p == "995" || p == "110")
-                setStatus("El puerto " + p + " es de POP3; este cliente usa IMAP: 993 (SSL/TLS) o 143 (STARTTLS).", true);
+            if (p == "993" || p == "995") m_imapSecurity->setCurrentIndex(0);
+            else if (p == "143" || p == "110") m_imapSecurity->setCurrentIndex(1);
+            if (!isPop() && (p == "995" || p == "110"))
+                setStatus("El puerto " + p + " es de POP3: cambia el protocolo a POP3 o usa 993 (SSL/TLS) / 143 (STARTTLS).", true);
+            else if (isPop() && (p == "993" || p == "143"))
+                setStatus("El puerto " + p + " es de IMAP: cambia el protocolo a IMAP o usa 995 (SSL/TLS) / 110 (STARTTLS).", true);
         };
         m_smtpPort->onEditingFinished = [this] {
             const std::string p = trimmed(m_smtpPort->text());
@@ -119,6 +128,27 @@ private:
         return i == 0 ? mailcore::Security::Tls : i == 1 ? mailcore::Security::StartTls : mailcore::Security::None;
     }
 
+    bool isPop() const { return m_protocol->currentIndex() == 1; }
+
+    void protocolChanged()
+    {
+        const bool pop = isPop();
+        m_leave->setVisible(pop);
+        // puertos habituales del protocolo elegido, si aun tienen un valor estandar
+        const std::string p = trimmed(m_imapPort->text());
+        if (p.empty() || p == "993" || p == "995" || p == "143" || p == "110") {
+            m_imapPort->setText(pop ? "995" : "993");
+            m_imapSecurity->setCurrentIndex(0);
+        }
+        // pop.dominio <-> imap.dominio
+        const std::string host = trimmed(m_imapHost->text());
+        if (pop && host.rfind("imap.", 0) == 0)
+            m_imapHost->setText("pop." + host.substr(5));
+        else if (!pop && host.rfind("pop.", 0) == 0)
+            m_imapHost->setText("imap." + host.substr(4));
+        setStatus("", false);
+    }
+
     void addSection(const std::string& title)
     {
         auto* label = addChild<Label>(title);
@@ -136,6 +166,9 @@ private:
             return;
         }
         const mailcore::Account& a = *m_existing;
+        m_protocol->setCurrentIndex(a.protocol == mailcore::Protocol::Pop3 ? 1 : 0);
+        m_leave->setChecked(a.leaveOnServer);
+        m_leave->setVisible(a.protocol == mailcore::Protocol::Pop3);
         m_name->setText(a.displayName);
         m_email->setText(a.email);
         m_password->setPlaceholder("(sin cambios)");
@@ -158,7 +191,10 @@ private:
         if (!preset)
             return;
         if (!m_hostsTouched || (m_imapHost->text().empty() && m_smtpHost->text().empty())) {
-            m_imapHost->setText(preset->imapHost);
+            std::string incoming = preset->imapHost;
+            if (isPop() && incoming.rfind("imap.", 0) == 0)
+                incoming = "pop." + incoming.substr(5);
+            m_imapHost->setText(incoming);
             m_smtpHost->setText(preset->smtpHost);
         }
         const std::string& host = preset->imapHost;
@@ -178,6 +214,8 @@ private:
         a.displayName = trimmed(m_name->text());
         a.email = trimmed(m_email->text());
         a.username = trimmed(m_username->text()).empty() ? a.email : trimmed(m_username->text());
+        a.protocol = isPop() ? mailcore::Protocol::Pop3 : mailcore::Protocol::Imap;
+        a.leaveOnServer = m_leave->isChecked();
         a.imapHost = lowered(trimmed(m_imapHost->text()));
         a.smtpHost = lowered(trimmed(m_smtpHost->text()));
         a.imapSecurity = securityFromIndex(m_imapSecurity->currentIndex());
@@ -208,8 +246,12 @@ private:
         }
         if (!port(trimmed(m_imapPort->text()), "IMAP", a.imapPort) || !port(trimmed(m_smtpPort->text()), "SMTP", a.smtpPort))
             return std::nullopt;
-        if (a.imapPort == 995 || a.imapPort == 110) {
-            error = "El puerto " + std::to_string(a.imapPort) + " es de POP3. Este cliente usa IMAP: 993 (SSL/TLS) o 143 (STARTTLS).";
+        if (!isPop() && (a.imapPort == 995 || a.imapPort == 110)) {
+            error = "El puerto " + std::to_string(a.imapPort) + " es de POP3. Cambia el protocolo a POP3, o usa IMAP: 993 (SSL/TLS) o 143 (STARTTLS).";
+            return std::nullopt;
+        }
+        if (isPop() && (a.imapPort == 993 || a.imapPort == 143)) {
+            error = "El puerto " + std::to_string(a.imapPort) + " es de IMAP. Cambia el protocolo a IMAP, o usa POP3: 995 (SSL/TLS) o 110 (STARTTLS).";
             return std::nullopt;
         }
         if (a.smtpPort == 993 || a.smtpPort == 143 || a.smtpPort == 995 || a.smtpPort == 110) {
@@ -315,7 +357,8 @@ private:
     TextField *m_name, *m_email, *m_password, *m_imapHost, *m_imapPort, *m_smtpHost, *m_smtpPort, *m_username;
     ComboBox *m_imapSecurity, *m_smtpSecurity;
     TextArea* m_signature;
-    CheckBox *m_insecure, *m_plain, *m_fileSecret;
+    CheckBox *m_insecure, *m_plain, *m_fileSecret, *m_leave;
+    ComboBox* m_protocol;
     Label *m_hint, *m_status;
     Button *m_test, *m_save, *m_remove = nullptr;
     std::unique_ptr<ConfirmDialog> m_confirm;

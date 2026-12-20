@@ -91,17 +91,23 @@ protected:
     void pointerPress(const PointerEvent& event) override
     {
         if (event.button == MouseButton::Right) {
-            if (onClicked)
-                onClicked();
-            if (onContextMenu)
-                onContextMenu(mapToWindow(event.position));
+            const auto select = onClicked; // copias: las acciones recargan la lista y reasignan estos callbacks
+            const auto menu = onContextMenu;
+            const PointF at = mapToWindow(event.position);
+            if (select)
+                select();
+            if (menu)
+                menu(at);
         }
     }
 
     void pointerRelease(const PointerEvent& event) override
     {
-        if (event.button == MouseButton::Left && localRect().contains(event.position) && onClicked)
-            onClicked();
+        if (event.button == MouseButton::Left && localRect().contains(event.position)) {
+            const auto action = onClicked;
+            if (action)
+                action();
+        }
     }
 
 private:

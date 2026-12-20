@@ -366,6 +366,8 @@ bool AccountStore::load(std::string& error)
         a.displayName = kv["name"];
         a.email = kv["email"];
         a.username = kv["username"];
+        a.protocol = kv["protocol"] == "pop3" ? Protocol::Pop3 : Protocol::Imap;
+        a.leaveOnServer = kv["leaveOnServer"] != "false";
         a.imapHost = kv["imap.host"];
         a.imapPort = uint16_t(std::atoi(kv["imap.port"].c_str()));
         a.imapSecurity = securityFrom(kv["imap.security"], Security::Tls);
@@ -377,7 +379,7 @@ bool AccountStore::load(std::string& error)
         a.signature = kv["signature"];
         if (!kv["syncWindow"].empty())
             a.syncWindow = std::max(20, std::atoi(kv["syncWindow"].c_str()));
-        if (a.imapPort == 0) a.imapPort = 993;
+        if (a.imapPort == 0) a.imapPort = a.protocol == Protocol::Pop3 ? 995 : 993;
         if (a.smtpPort == 0) a.smtpPort = 587;
         m_accounts.push_back(std::move(a));
     }
@@ -401,6 +403,8 @@ bool AccountStore::save(std::string& error) const
             out << "name=" << escapeValue(a.displayName) << '\n';
             out << "email=" << escapeValue(a.email) << '\n';
             out << "username=" << escapeValue(a.username) << '\n';
+            out << "protocol=" << (a.protocol == Protocol::Pop3 ? "pop3" : "imap") << '\n';
+            out << "leaveOnServer=" << (a.leaveOnServer ? "true" : "false") << '\n';
             out << "imap.host=" << a.imapHost << '\n';
             out << "imap.port=" << a.imapPort << '\n';
             out << "imap.security=" << securityName(a.imapSecurity) << '\n';

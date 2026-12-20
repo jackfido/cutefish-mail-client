@@ -195,7 +195,7 @@ void AppController::reload()
         onSelectionChanged();
 }
 
-void AppController::selectAccount(const std::string& id)
+void AppController::selectAccount(std::string id)
 {
     if (id == m_accountId || !m_accountStore->find(id))
         return;
@@ -210,7 +210,7 @@ void AppController::selectAccount(const std::string& id)
     refresh();
 }
 
-void AppController::selectFolder(const std::string& path)
+void AppController::selectFolder(std::string path)
 {
     if (path == m_folder)
         return;
@@ -226,9 +226,9 @@ void AppController::selectFolder(const std::string& path)
     }));
 }
 
-void AppController::setSearch(const std::string& text)
+void AppController::setSearch(std::string text)
 {
-    m_search = text;
+    m_search = std::move(text);
     reload();
 }
 
@@ -340,7 +340,7 @@ void AppController::deleteSelected()
     }));
 }
 
-void AppController::saveAttachment(int index, const std::string& path)
+void AppController::saveAttachment(int index, std::string path)
 {
     const std::optional<MessageRow> row = selected();
     if (!row)
@@ -481,7 +481,13 @@ void AppController::testAccount(const Account& account, const std::string& passw
 
 void AppController::send(const std::string& accountId, OutgoingMessage message, MailService::Done done)
 {
-    m_service->send(accountId, std::move(message), tracked(std::move(done)));
+    m_service->send(accountId, std::move(message),
+                    tracked([this, done = std::move(done)](bool ok, const std::string& text) {
+                        if (ok)
+                            reload(); // aparece en Enviados (cuentas POP3: copia local)
+                        if (done)
+                            done(ok, text);
+                    }));
 }
 
 } // namespace mail

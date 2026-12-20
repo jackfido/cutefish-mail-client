@@ -18,6 +18,12 @@ public:
     Stmt& operator=(const Stmt&) = delete;
 
     Stmt& text(int i, const std::string& v) { sqlite3_bind_text(m_stmt, i, v.c_str(), int(v.size()), SQLITE_TRANSIENT); return *this; }
+    Stmt& blob(int i, const std::string& v) { sqlite3_bind_blob(m_stmt, i, v.data(), int(v.size()), SQLITE_TRANSIENT); return *this; }
+    std::string blobAt(int col) const
+    {
+        const void* data = sqlite3_column_blob(m_stmt, col);
+        return data ? std::string(static_cast<const char*>(data), size_t(sqlite3_column_bytes(m_stmt, col))) : std::string();
+    }
     Stmt& integer(int i, int64_t v) { sqlite3_bind_int64(m_stmt, i, v); return *this; }
     bool step() { return sqlite3_step(m_stmt) == SQLITE_ROW; }
     void run() { sqlite3_step(m_stmt); }
@@ -126,6 +132,22 @@ bool Database::open(const std::string& pathIn, std::string& error)
         sqlite3_free(message);
         return false;
     }
+    // Migraciones: bases creadas por versiones anteriores no tienen estas columnas.
+    auto hasColumn = [&](const char* table, const char* column) {
+        Stmt s(m_db, (std::string("PRAGMA table_info(") + table + ")").c_str());
+        while (s.step())
+            if (s.s(1) == column)
+                return true;
+        return false;
+    };
+    if (!hasColumn("messages", "server_id"))
+        sqlite3_exec(m_db, "ALTER TABLE messages ADD COLUMN server_id TEXT", nullptr, nullptr, nullptr);
+    if (!hasColumn("messages", "raw"))
+        sqlite3_exec(m_db, "ALTER TABLE messages ADD COLUMN raw BLOB", nullptr, nullptr, nullptr);
+    sqlite3_exec(m_db,
+                 "CREATE TABLE IF NOT EXISTS pop_seen(account TEXT NOT NULL, uidl TEXT NOT NULL, "
+                 "PRIMARY KEY(account, uidl))",
+                 nullptr, nullptr, nullptr);
     return true;
 }
 
@@ -344,9 +366,73 @@ bool Database::body(int64_t id, StoredBody& out)
     return true;
 }
 
+int64_t Database::insertLocalMessage(const std::string& account, const std::string& folder,
+                                     const std::string& raw, int flags, int64_t fallbackDate)
+{
+    const ParsedMessage p = parseHeaders(raw);
+    const Address from = p.from.empty() ? Address{} : p.from.front();
+    std::lock_guard lock(m_mutex);
+    Stmt next(m_db, "SELECT COALESCE(MAX(uid),0)+1 FROM messages WHERE account=?");
+    next.text(1, account);
+    const int64_t uid = next.step() ? next.i(0) : 1;
+    Stmt s(m_db, "INSERT INTO messages(account,folder,uid,from_name,from_email,to_list,cc_list,subject,date,"
+                 "message_id,in_reply_to,refs,flags,size,raw) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    s.text(1, account).text(2, folder).integer(3, uid).text(4, from.name).text(5, from.email)
+        .text(6, joinAddresses(p.to)).text(7, joinAddresses(p.cc)).text(8, p.subject)
+        .integer(9, p.date ? p.date : fallbackDate).text(10, p.messageId).text(11, p.inReplyTo)
+        .text(12, p.references).integer(13, flags).integer(14, int64_t(raw.size())).blob(15, raw).run();
+    return sqlite3_last_insert_rowid(m_db);
+}
+
+bool Database::rawMessage(int64_t id, std::string& raw)
+{
+    std::lock_guard lock(m_mutex);
+    Stmt s(m_db, "SELECT raw FROM messages WHERE id=? AND raw IS NOT NULL");
+    s.integer(1, id);
+    if (!s.step())
+        return false;
+    raw = s.blobAt(0);
+    return true;
+}
+
+void Database::moveToFolder(int64_t id, const std::string& folder)
+{
+    std::lock_guard lock(m_mutex);
+    Stmt account(m_db, "SELECT account FROM messages WHERE id=?");
+    account.integer(1, id);
+    if (!account.step())
+        return;
+    const std::string acct = account.s(0);
+    Stmt next(m_db, "SELECT COALESCE(MAX(uid),0)+1 FROM messages WHERE account=?");
+    next.text(1, acct);
+    const int64_t uid = next.step() ? next.i(0) : 1;
+    Stmt s(m_db, "UPDATE messages SET folder=?, uid=? WHERE id=?");
+    s.text(1, folder).integer(2, uid).integer(3, id).run();
+}
+
+std::set<std::string> Database::popSeen(const std::string& account)
+{
+    std::lock_guard lock(m_mutex);
+    std::set<std::string> out;
+    Stmt s(m_db, "SELECT uidl FROM pop_seen WHERE account=?");
+    s.text(1, account);
+    while (s.step())
+        out.insert(s.s(0));
+    return out;
+}
+
+void Database::markPopSeen(const std::string& account, const std::string& uidl)
+{
+    std::lock_guard lock(m_mutex);
+    Stmt s(m_db, "INSERT OR IGNORE INTO pop_seen(account, uidl) VALUES(?,?)");
+    s.text(1, account).text(2, uidl).run();
+}
+
 void Database::removeAccount(const std::string& account)
 {
     std::lock_guard lock(m_mutex);
+    Stmt seen(m_db, "DELETE FROM pop_seen WHERE account=?");
+    seen.text(1, account).run();
     Stmt m(m_db, "DELETE FROM messages WHERE account=?");
     m.text(1, account).run();
     Stmt f(m_db, "DELETE FROM folders WHERE account=?");

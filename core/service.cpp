@@ -2,6 +2,9 @@
 
 #include <fstream>
 
+#include "log.h"
+#include "pop3.h"
+
 namespace mailcore {
 
 namespace {
@@ -34,6 +37,34 @@ SmtpOptions smtpOptions(const Account& a, const std::string& password)
     o.username = a.username.empty() ? a.email : a.username;
     o.password = password;
     return o;
+}
+
+Pop3Options pop3Options(const Account& a)
+{
+    Pop3Options o;
+    o.host = a.imapHost; // campos de "servidor de entrada"
+    o.port = a.imapPort;
+    o.security = a.imapSecurity;
+    o.acceptInvalidCertificate = a.acceptInvalidCertificate;
+    o.allowPlaintextLogin = a.allowPlaintextLogin;
+    return o;
+}
+
+// POP3 solo tiene buzon de entrada: el resto de carpetas son locales.
+constexpr const char* kPopInbox = "INBOX";
+constexpr const char* kPopSent = "Enviados";
+constexpr const char* kPopDrafts = "Borradores";
+constexpr const char* kPopTrash = "Papelera";
+constexpr size_t kPopBatch = 500; // mensajes por sincronizacion (los mas recientes primero)
+
+std::vector<ImapFolder> popLocalFolders()
+{
+    std::vector<ImapFolder> folders(4);
+    folders[0].path = kPopInbox;  folders[0].role = FolderRole::Inbox;
+    folders[1].path = kPopSent;   folders[1].role = FolderRole::Sent;
+    folders[2].path = kPopDrafts; folders[2].role = FolderRole::Drafts;
+    folders[3].path = kPopTrash;  folders[3].role = FolderRole::Trash;
+    return folders;
 }
 
 std::string domainOf(const std::string& email)
@@ -142,6 +173,84 @@ bool MailService::withSession(const std::string& accountId, std::string& error,
     return false;
 }
 
+bool MailService::isPop(const std::string& accountId) const
+{
+    const std::optional<Account> account = m_accounts.find(accountId);
+    return account && account->protocol == Protocol::Pop3;
+}
+
+// Descarga lo nuevo del buzon POP3 a la carpeta local de entrada.
+bool MailService::popSync(const Account& account, std::string& error)
+{
+    const std::optional<std::string> password = m_secrets.lookup(account.id);
+    if (!password) {
+        error = "No hay contrasena guardada para " + account.email;
+        return false;
+    }
+    Pop3Client client;
+    if (!client.connect(pop3Options(account), error))
+        return false;
+    if (!client.login(account.username.empty() ? account.email : account.username, *password, error)) {
+        std::string ignored;
+        client.quit(ignored);
+        return false;
+    }
+    std::vector<Pop3Entry> entries;
+    if (!client.list(entries, error)) {
+        std::string ignored;
+        client.quit(ignored);
+        return false;
+    }
+    // Sin UIDL no hay forma de saber que ya se descargo: solo es seguro si se borra del servidor.
+    if (!client.supportsUidl() && account.leaveOnServer) {
+        error = "El servidor POP3 no soporta UIDL, asi que no puede dejar copia en el servidor sin descargar "
+                "duplicados. Desactiva \"Dejar una copia en el servidor\" o usa IMAP.";
+        std::string ignored;
+        client.quit(ignored);
+        return false;
+    }
+
+    const std::set<std::string> seen = m_db.popSeen(account.id);
+    std::vector<const Pop3Entry*> fresh;
+    for (const Pop3Entry& e : entries)
+        if (e.uidl.empty() || !seen.count(e.uidl))
+            fresh.push_back(&e);
+    std::sort(fresh.begin(), fresh.end(), [](const Pop3Entry* a, const Pop3Entry* b) { return a->number > b->number; });
+    if (fresh.size() > kPopBatch)
+        fresh.resize(kPopBatch); // lo demas llega en las siguientes sincronizaciones
+    logLine("pop3", std::to_string(entries.size()) + " mensajes en el servidor, " + std::to_string(fresh.size())
+                        + " nuevos");
+
+    const int64_t now = int64_t(std::time(nullptr));
+    bool failedAny = false;
+    for (const Pop3Entry* e : fresh) {
+        std::string raw, retrieveError;
+        if (!client.retrieve(e->number, raw, retrieveError)) {
+            if (retrieveError.find("Se perdio la conexion") != std::string::npos) {
+                error = retrieveError;
+                return false;
+            }
+            logLine("pop3", "mensaje " + std::to_string(e->number) + " omitido: " + retrieveError);
+            failedAny = true;
+            continue;
+        }
+        m_db.insertLocalMessage(account.id, kPopInbox, raw, 0, now);
+        if (!e->uidl.empty())
+            m_db.markPopSeen(account.id, e->uidl);
+        if (!account.leaveOnServer) {
+            std::string deleteError;
+            if (!client.remove(e->number, deleteError))
+                logLine("pop3", deleteError);
+        }
+    }
+    std::string quitError;
+    if (!client.quit(quitError) && !account.leaveOnServer)
+        logLine("pop3", quitError);
+    if (failedAny)
+        error = "Algunos mensajes no se pudieron descargar (revisa el registro).";
+    return true;
+}
+
 void MailService::forgetAccount(const std::string& accountId)
 {
     enqueue([this, accountId] {
@@ -170,6 +279,13 @@ void MailService::syncFolders(const std::string& accountId, Done done)
 {
     enqueue([this, accountId, done = std::move(done)] {
         std::string error;
+        if (const std::optional<Account> account = m_accounts.find(accountId);
+            account && account->protocol == Protocol::Pop3) {
+            m_db.replaceFolders(accountId, popLocalFolders());
+            const bool ok = popSync(*account, error);
+            finish(done, ok, error);
+            return;
+        }
         const bool ok = withSession(accountId, error, [&](ImapClient& client, const Account&, std::string& err) {
             std::vector<ImapFolder> folders;
             if (!client.listFolders(folders, err))
@@ -229,6 +345,10 @@ void MailService::syncFolder(const std::string& accountId, const std::string& fo
 {
     enqueue([this, accountId, folder, done = std::move(done)] {
         std::string error;
+        if (isPop(accountId)) { // la descarga ya ocurrio en syncFolders; las demas carpetas son locales
+            finish(done, true, {});
+            return;
+        }
         const bool ok = withSession(accountId, error, [&](ImapClient& client, const Account& account, std::string& err) {
             return doSyncFolder(client, account, folder, err);
         });
@@ -245,6 +365,16 @@ void MailService::fetchBody(int64_t messageId, Done done)
             return;
         }
         std::string error;
+        if (isPop(row.account)) {
+            std::string raw;
+            if (!m_db.rawMessage(messageId, raw)) {
+                finish(done, false, "El mensaje no esta guardado localmente");
+                return;
+            }
+            m_db.storeBody(messageId, parseMessage(raw));
+            finish(done, true, {});
+            return;
+        }
         const bool ok = withSession(row.account, error, [&](ImapClient& client, const Account&, std::string& err) {
             SelectInfo info;
             if (!selectFolder(client, row.folder, info, err))
@@ -268,6 +398,11 @@ void MailService::setFlag(int64_t messageId, MessageFlag flag, bool on, Done don
             return;
         }
         std::string error;
+        if (isPop(row.account)) { // POP3 no tiene banderas en el servidor: son locales
+            m_db.setFlags(messageId, on ? (row.flags | flag) : (row.flags & ~int(flag)));
+            finish(done, true, {});
+            return;
+        }
         const bool ok = withSession(row.account, error, [&](ImapClient& client, const Account&, std::string& err) {
             SelectInfo info;
             if (!selectFolder(client, row.folder, info, err))
@@ -291,6 +426,14 @@ void MailService::deleteMessage(int64_t messageId, Done done)
         }
         const std::string trash = folderForRole(row.account, FolderRole::Trash);
         std::string error;
+        if (isPop(row.account)) { // papelera local; el servidor no se toca (pop_seen evita volver a descargarlo)
+            if (trash.empty() || row.folder == trash)
+                m_db.removeMessage(messageId);
+            else
+                m_db.moveToFolder(messageId, trash);
+            finish(done, true, {});
+            return;
+        }
         const bool ok = withSession(row.account, error, [&](ImapClient& client, const Account&, std::string& err) {
             SelectInfo info;
             if (!selectFolder(client, row.folder, info, err))
@@ -337,7 +480,9 @@ void MailService::send(const std::string& accountId, OutgoingMessage message, Do
         // Copia en "Enviados": si falla, el correo ya salio, asi que solo se avisa.
         std::string warning;
         const std::string sent = folderForRole(accountId, FolderRole::Sent);
-        if (!sent.empty()) {
+        if (account.protocol == Protocol::Pop3) { // sin IMAP no hay APPEND: la copia queda en la carpeta local
+            m_db.insertLocalMessage(account.id, sent.empty() ? kPopSent : sent, raw, FlagSeen, int64_t(std::time(nullptr)));
+        } else if (!sent.empty()) {
             std::string appendError;
             const bool ok = withSession(accountId, appendError, [&](ImapClient& client, const Account&, std::string& err) {
                 return client.append(sent, raw, FlagSeen, err);
@@ -358,6 +503,26 @@ void MailService::saveAttachment(int64_t messageId, int index, const std::string
             return;
         }
         std::string error;
+        auto writeAttachment = [&](const std::string& raw, std::string& err) {
+            const ParsedMessage parsed = parseMessage(raw);
+            if (index < 0 || size_t(index) >= parsed.attachments.size()) {
+                err = "Adjunto no encontrado";
+                return false;
+            }
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out << parsed.attachments[size_t(index)].data;
+            if (!out) {
+                err = "No se pudo escribir " + path;
+                return false;
+            }
+            return true;
+        };
+        if (isPop(row.account)) {
+            std::string raw;
+            const bool ok = m_db.rawMessage(messageId, raw) && writeAttachment(raw, error);
+            finish(done, ok, ok ? std::string() : (error.empty() ? "El mensaje no esta guardado localmente" : error));
+            return;
+        }
         const bool ok = withSession(row.account, error, [&](ImapClient& client, const Account&, std::string& err) {
             SelectInfo info;
             std::string raw;
@@ -384,6 +549,22 @@ void MailService::testConnection(Account account, std::string password, Done don
 {
     enqueue([this, account = std::move(account), password = std::move(password), done = std::move(done)] {
         std::string error;
+        if (account.protocol == Protocol::Pop3) {
+            Pop3Client pop;
+            if (!pop.connect(pop3Options(account), error)
+                || !pop.login(account.username.empty() ? account.email : account.username, password, error)) {
+                finish(done, false, "POP3: " + error);
+                return;
+            }
+            std::string ignored;
+            pop.quit(ignored);
+            if (!smtpCheck(smtpOptions(account, password), error)) {
+                finish(done, false, "SMTP: " + error);
+                return;
+            }
+            finish(done, true, {});
+            return;
+        }
         ImapClient client;
         if (!client.connect(imapOptions(account), error)) {
             finish(done, false, "IMAP: " + error);

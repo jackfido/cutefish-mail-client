@@ -8,7 +8,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <ctime>
 #include <queue>
+#include <set>
 #include <string>
 #include <thread>
 
@@ -58,6 +60,8 @@ private:
     bool selectFolder(ImapClient& client, const std::string& folder, SelectInfo& info, std::string& error);
     bool doSyncFolder(ImapClient& client, const Account& account, const std::string& folder, std::string& error);
     std::string folderForRole(const std::string& accountId, FolderRole role);
+    bool isPop(const std::string& accountId) const;
+    bool popSync(const Account& account, std::string& error);
 
     Database& m_db;
     AccountStore& m_accounts;

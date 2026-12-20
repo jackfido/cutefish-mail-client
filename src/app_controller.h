@@ -44,9 +44,9 @@ public:
     bool inTrash() const;
 
     // --- navegacion ---------------------------------------------------------
-    void selectAccount(const std::string& id);
-    void selectFolder(const std::string& path);
-    void setSearch(const std::string& text);
+    void selectAccount(std::string id); // por valor: el callback que llama puede destruirse durante la llamada
+    void selectFolder(std::string path);
+    void setSearch(std::string text);
     void refresh();
     void openMessage(int64_t id);
     void closeMessage();
@@ -55,7 +55,7 @@ public:
     void toggleRead();
     void toggleFlagged();
     void deleteSelected();
-    void saveAttachment(int index, const std::string& path);
+    void saveAttachment(int index, std::string path);
     std::optional<ComposeDraft> replyDraft(bool replyAll) const;
     std::optional<ComposeDraft> forwardDraft() const;
     ComposeDraft newDraft() const;
