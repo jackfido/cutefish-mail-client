@@ -3,6 +3,7 @@
 // la aplicacion debe atender tambien los descriptores y temporizadores de GLib.
 #pragma once
 
+#include <cstdint>
 #include <glib.h>
 
 #include <chrono>

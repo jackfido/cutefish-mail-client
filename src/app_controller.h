@@ -2,6 +2,7 @@
 // Toda su API se usa desde el hilo de la UI.
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>

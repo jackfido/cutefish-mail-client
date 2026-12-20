@@ -1,5 +1,15 @@
 // Pruebas de la capa core. Las de integracion necesitan un servidor IMAP/SMTP
 // de prueba: define MAILTEST_HOST para activarlas (ver README).
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <queue>
+#include <string>
+#include <utility>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>

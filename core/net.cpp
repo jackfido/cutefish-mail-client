@@ -1,5 +1,6 @@
 #include "net.h"
 
+#include <cstdlib>
 #include <netdb.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>

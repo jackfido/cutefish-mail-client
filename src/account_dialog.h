@@ -1,6 +1,10 @@
 // Dialogo de configuración de cuenta: alta, edicion, prueba de conexión y baja.
 #pragma once
 
+#include <cstdint>
+#include <functional>
+#include <utility>
+#include <vector>
 #include <memory>
 #include <optional>
 #include <string>

@@ -1,5 +1,6 @@
 #include "html.h"
 
+#include <string_view>
 #include <algorithm>
 #include <cctype>
 #include <set>

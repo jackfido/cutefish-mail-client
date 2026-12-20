@@ -1,6 +1,7 @@
 // Mensajes de ayuda segun el proveedor cuando falla la autenticacion.
 #pragma once
 
+#include <cctype>
 #include <algorithm>
 #include <string>
 

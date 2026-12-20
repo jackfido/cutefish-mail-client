@@ -1,6 +1,11 @@
 // Ventana principal y coordinacion de dialogos, menus y ventanas de redaccion.
 #pragma once
 
+#include <cctype>
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <utility>
 #include <algorithm>
 #include <spawn.h>
 

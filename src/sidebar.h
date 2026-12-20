@@ -1,6 +1,7 @@
 // Panel izquierdo: selector de cuenta y lista de carpetas.
 #pragma once
 
+#include <memory>
 #include <functional>
 #include <string>
 #include <vector>

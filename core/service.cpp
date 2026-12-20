@@ -1,7 +1,12 @@
 #include "service.h"
 
-#include <fstream>
 #include <algorithm>
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
+#include <fstream>
+
 #include "log.h"
 #include "pop3.h"
 

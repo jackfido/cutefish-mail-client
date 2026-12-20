@@ -1,4 +1,5 @@
 // Prueba del puente GLib <-> EventLoop usando el EventLoop real del toolkit.
+#include <chrono>
 #include <glib-unix.h>
 #include <unistd.h>
 #include <cstdio>

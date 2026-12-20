@@ -1,5 +1,7 @@
 #include "database.h"
 
+#include <string_view>
+#include <utility>
 #include <sqlite3.h>
 #include <sys/stat.h>
 

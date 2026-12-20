@@ -1,6 +1,12 @@
 // Panel derecho: lector de mensaje con acciones y adjuntos.
 #pragma once
 
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <initializer_list>
+#include <optional>
+#include <utility>
 #include <memory>
 #include <string>
 #include <vector>

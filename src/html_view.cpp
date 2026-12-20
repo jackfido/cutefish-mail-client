@@ -1,5 +1,7 @@
 #include "html_view.h"
 
+#include <cstdint>
+#include <vector>
 #include <WebKit/WKContext.h>
 #include <WebKit/WKContextConfigurationRef.h>
 #include <WebKit/WKContextSandbox.h>

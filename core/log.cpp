@@ -1,5 +1,6 @@
 #include "log.h"
 
+#include <algorithm>
 #include <execinfo.h>
 #include <fcntl.h>
 #include <signal.h>

@@ -1,6 +1,7 @@
 // Cliente IMAP4rev1 sincronico (se usa desde un hilo de trabajo).
 #pragma once
 
+#include <utility>
 #include <cstdint>
 #include <string>
 #include <vector>

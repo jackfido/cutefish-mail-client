@@ -1,5 +1,7 @@
 #include "mime.h"
 
+#include <cstdio>
+#include <utility>
 #include <iconv.h>
 
 #include <algorithm>

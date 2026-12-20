@@ -1,6 +1,7 @@
 // Cuentas de correo: configuracion en disco y contrasenas en el llavero.
 #pragma once
 
+#include <cstdint>
 #include <mutex>
 #include <optional>
 #include <string>

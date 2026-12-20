@@ -3,6 +3,7 @@
 // UI mediante la funcion `post` que entrega la aplicacion.
 #pragma once
 
+#include <cstdint>
 #include <condition_variable>
 #include <functional>
 #include <map>

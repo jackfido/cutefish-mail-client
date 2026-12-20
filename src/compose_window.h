@@ -1,6 +1,7 @@
 // Ventana de redaccion: nuevo mensaje, responder, reenviar.
 #pragma once
 
+#include <utility>
 #include <fstream>
 #include <functional>
 #include <memory>

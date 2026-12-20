@@ -1,5 +1,6 @@
 #include "glib_bridge.h"
 
+#include <cstdint>
 #include <sys/epoll.h>
 
 #include <algorithm>

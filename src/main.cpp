@@ -1,4 +1,5 @@
 // Cutefish Mail: cliente de correo nativo para Cutefish.
+#include <string>
 #include <cstdio>
 
 #include "app_controller.h"
