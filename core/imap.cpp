@@ -274,8 +274,14 @@ bool ImapClient::connect(const ImapOptions& options, std::string& error)
         return false;
     std::string greeting;
     if (!m_socket.readLine(greeting) || greeting.rfind("* ", 0) != 0) {
-        error = "Respuesta inesperada del servidor IMAP: \"" + greeting.substr(0, 80)
-                + "\". Comprueba que el puerto y el tipo de seguridad coinciden (993 = SSL/TLS, 143 = STARTTLS).";
+        if (greeting.rfind("+OK", 0) == 0)
+            error = "Ese puerto es de POP3 (\"" + greeting.substr(0, 60) + "\"), pero este cliente usa IMAP. "
+                    "Cambia el puerto a 993 (SSL/TLS) o 143 (STARTTLS); POP3 usa 995 y 110.";
+        else if (greeting.rfind("220", 0) == 0)
+            error = "Ese puerto es de SMTP (envio), no de IMAP. Para recibir usa 993 (SSL/TLS) o 143 (STARTTLS).";
+        else
+            error = "Respuesta inesperada del servidor IMAP: \"" + greeting.substr(0, 80)
+                    + "\". Comprueba que el puerto y el tipo de seguridad coinciden (993 = SSL/TLS, 143 = STARTTLS).";
         logLine("imap", error);
         m_socket.close();
         return false;

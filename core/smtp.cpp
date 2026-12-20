@@ -77,6 +77,112 @@ bool cleanAddress(const std::string& address)
 
 namespace {
 
+// Mecanismos SASL anunciados en la respuesta a EHLO ("AUTH PLAIN LOGIN" o "AUTH=LOGIN").
+std::vector<std::string> advertisedMechanisms(const Reply& ehlo)
+{
+    std::vector<std::string> out;
+    for (const std::string& line : ehlo.lines) {
+        std::string up = line;
+        std::transform(up.begin(), up.end(), up.begin(), [](unsigned char c) { return char(std::toupper(c)); });
+        if (up.rfind("AUTH", 0) != 0 || up.size() < 5 || (up[4] != ' ' && up[4] != '='))
+            continue;
+        std::string token;
+        for (const char c : up.substr(5) + " ") {
+            if (c == ' ' || c == '=') {
+                if (!token.empty() && std::find(out.begin(), out.end(), token) == out.end())
+                    out.push_back(token);
+                token.clear();
+            } else {
+                token += c;
+            }
+        }
+    }
+    return out;
+}
+
+// Cancela una autenticacion a medias (el servidor espera una respuesta SASL).
+void cancelAuth(TlsSocket& socket)
+{
+    Reply ignored;
+    std::string e;
+    exchange(socket, "*", ignored, e);
+}
+
+bool authPlain(TlsSocket& socket, const SmtpOptions& o, Reply& reply, std::string& error)
+{
+    const std::string blob = base64Encode(std::string("\0", 1) + o.username + std::string("\0", 1) + o.password, false);
+    if (!exchange(socket, "AUTH PLAIN " + blob, reply, error, true))
+        return false;
+    if (reply.code == 334) { // el servidor no admite respuesta inicial: la pide aparte
+        if (!exchange(socket, blob, reply, error, true))
+            return false;
+    }
+    return reply.code == 235;
+}
+
+bool authLogin(TlsSocket& socket, const SmtpOptions& o, Reply& reply, std::string& error)
+{
+    if (!exchange(socket, "AUTH LOGIN", reply, error))
+        return false;
+    if (reply.code != 334)
+        return false;
+    if (!exchange(socket, base64Encode(o.username, false), reply, error, true))
+        return false;
+    if (reply.code != 334) {
+        return reply.code == 235;
+    }
+    if (!exchange(socket, base64Encode(o.password, false), reply, error, true))
+        return false;
+    return reply.code == 235;
+}
+
+// Elige el mecanismo segun lo que anuncia el servidor y sigue su dialogo.
+bool authenticate(TlsSocket& socket, const SmtpOptions& o, const Reply& ehlo, std::string& error)
+{
+    std::vector<std::string> mechanisms = advertisedMechanisms(ehlo);
+    auto offered = [&](const char* name) {
+        return std::find(mechanisms.begin(), mechanisms.end(), name) != mechanisms.end();
+    };
+    logLine("smtp", "mecanismos AUTH anunciados: "
+                        + (mechanisms.empty() ? std::string("(ninguno)") : [&] {
+                              std::string joined;
+                              for (const std::string& m : mechanisms)
+                                  joined += (joined.empty() ? "" : " ") + m;
+                              return joined;
+                          }()));
+    if (mechanisms.empty()) {
+        error = "El servidor SMTP no ofrece autenticacion. Si usas el puerto 587 o 25, activa STARTTLS; "
+                "muchos servidores solo ofrecen AUTH despues de cifrar la conexion.";
+        return false;
+    }
+    if (!offered("PLAIN") && !offered("LOGIN")) {
+        error = "El servidor solo ofrece mecanismos de autenticacion no soportados (" + mechanisms.front()
+                + "...). Este cliente soporta PLAIN y LOGIN.";
+        return false;
+    }
+
+    Reply reply;
+    const std::string rejected = "Autenticacion SMTP rechazada";
+    if (offered("PLAIN")) {
+        if (authPlain(socket, o, reply, error))
+            return true;
+        if (!error.empty()) // fallo de red, no del servidor
+            return false;
+        if (reply.code == 334)
+            cancelAuth(socket);
+        // credenciales malas, o no hay otro mecanismo: no insistir (evita bloqueos de la cuenta)
+        if (reply.code == 535 || !offered("LOGIN")) {
+            error = rejected + " (" + reply.text() + "). " + authenticationHint(o.host);
+            return false;
+        }
+        // PLAIN rechazado por otro motivo: se prueba LOGIN
+    }
+    const bool ok = authLogin(socket, o, reply, error);
+    if (!ok && error.empty())
+        error = rejected + " (" + reply.text() + "). " + authenticationHint(o.host);
+    return ok;
+}
+
 // Conecta, negocia TLS y autentica. Deja la sesion lista para MAIL FROM.
 bool openSession(TlsSocket& socket, const SmtpOptions& o, std::string& error)
 {
@@ -87,7 +193,9 @@ bool openSession(TlsSocket& socket, const SmtpOptions& o, std::string& error)
     if (!readReply(socket, reply, error))
         return false;
     if (reply.code != 220) {
-        error = "Saludo SMTP inesperado: " + reply.text();
+        error = reply.code == 0 || reply.code == 3 || reply.text().rfind("OK", 0) == 0
+                    ? "Ese puerto no parece ser de SMTP (envio). Los habituales son 465 (SSL/TLS) y 587 (STARTTLS)."
+                    : "Saludo SMTP inesperado: " + reply.text();
         return false;
     }
     if (!exchange(socket, "EHLO " + o.clientName, reply, error))
@@ -122,22 +230,8 @@ bool openSession(TlsSocket& socket, const SmtpOptions& o, std::string& error)
             error = "La conexion no esta cifrada; se rechazo enviar la contrasena";
             return false;
         }
-        const std::string plain = std::string("\0", 1) + o.username + std::string("\0", 1) + o.password;
-        if (!exchange(socket, "AUTH PLAIN " + base64Encode(plain, false), reply, error, true))
+        if (!authenticate(socket, o, reply, error))
             return false;
-        if (reply.code != 235) {
-            // alternativa: AUTH LOGIN
-            if (!exchange(socket, "AUTH LOGIN", reply, error))
-                return false;
-            if (reply.code == 334 && exchange(socket, base64Encode(o.username, false), reply, error, true)
-                && reply.code == 334 && exchange(socket, base64Encode(o.password, false), reply, error, true)
-                && reply.code == 235) {
-                // autenticado
-            } else {
-                error = "Autenticacion SMTP rechazada (" + reply.text() + "). " + authenticationHint(o.host);
-                return false;
-            }
-        }
     }
     return true;
 }

@@ -374,6 +374,8 @@ int main()
         if (std::getenv("MAILTEST_STRICT")) {
             testIntegration(host, 11993, Security::Tls, 2587, Security::StartTls, true, "estricto: IMAP TLS + SMTP STARTTLS (587)");
             testIntegration(host, 1143, Security::StartTls, 2465, Security::Tls, true, "estricto: IMAP STARTTLS + SMTP TLS (465)");
+            // Servidores como smtp.infinitummail.com: solo anuncian AUTH LOGIN
+            testIntegration(host, 11993, Security::Tls, 2466, Security::Tls, true, "estricto: SMTP que solo ofrece AUTH LOGIN");
         }
     }
     if (failures) {

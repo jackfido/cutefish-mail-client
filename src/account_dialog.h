@@ -91,6 +91,19 @@ public:
         load();
 
         m_email->onEditingFinished = [this] { applyPreset(); };
+        // Puertos estandar: la seguridad habitual se ajusta sola (se puede cambiar despues)
+        m_imapPort->onEditingFinished = [this] {
+            const std::string p = trimmed(m_imapPort->text());
+            if (p == "993") m_imapSecurity->setCurrentIndex(0);
+            else if (p == "143") m_imapSecurity->setCurrentIndex(1);
+            else if (p == "995" || p == "110")
+                setStatus("El puerto " + p + " es de POP3; este cliente usa IMAP: 993 (SSL/TLS) o 143 (STARTTLS).", true);
+        };
+        m_smtpPort->onEditingFinished = [this] {
+            const std::string p = trimmed(m_smtpPort->text());
+            if (p == "465") m_smtpSecurity->setCurrentIndex(0);
+            else if (p == "587" || p == "25") m_smtpSecurity->setCurrentIndex(1);
+        };
         for (TextField* f : {m_imapHost, m_smtpHost})
             f->onTextEdited = [this] { m_hostsTouched = true; };
     }
@@ -195,6 +208,14 @@ private:
         }
         if (!port(trimmed(m_imapPort->text()), "IMAP", a.imapPort) || !port(trimmed(m_smtpPort->text()), "SMTP", a.smtpPort))
             return std::nullopt;
+        if (a.imapPort == 995 || a.imapPort == 110) {
+            error = "El puerto " + std::to_string(a.imapPort) + " es de POP3. Este cliente usa IMAP: 993 (SSL/TLS) o 143 (STARTTLS).";
+            return std::nullopt;
+        }
+        if (a.smtpPort == 993 || a.smtpPort == 143 || a.smtpPort == 995 || a.smtpPort == 110) {
+            error = "El puerto " + std::to_string(a.smtpPort) + " es de recepcion. Para enviar usa 465 (SSL/TLS) o 587 (STARTTLS).";
+            return std::nullopt;
+        }
         if (a.displayName.empty())
             a.displayName = a.email.substr(0, a.email.find('@'));
         return a;

@@ -32,6 +32,10 @@ tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
   certificado, contrasena de aplicacion, OAuth2).
 - **Sin servicio de llavero**: si libsecret no responde o falla, se ofrece (con consentimiento explicito) guardar la contrasena
   en `~/.config/cutefish/mail/secrets.conf` (0600, **sin cifrar**). libsecret ya no puede congelar la interfaz (limite de 8 s).
+- **SMTP: autenticacion segun lo que anuncia el servidor** (PLAIN o LOGIN). Corrige servidores que solo ofrecen `AUTH LOGIN`,
+  como `smtp.infinitummail.com`, donde la v2 inicial fallaba con "Se perdio la conexion".
+- **Puertos equivocados**: se reconoce un servidor POP3 (995/110) o SMTP donde se esperaba IMAP y se explica; el formulario
+  valida los puertos y ajusta la seguridad al escribir 993/143/465/587.
 - Campos del formulario se recortan (espacios), tiempo de conexion acotado a 10 s, y si OpenSSL no encuentra las CA del
   sistema se prueban las rutas habituales de Debian, Fedora, openSUSE y Alpine.
 
