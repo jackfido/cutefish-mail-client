@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "app_controller.h"
+#include "tr.h"
 #include "form_helpers.h"
 #include "ui/application.h"
 #include "ui/button.h"
@@ -36,7 +37,7 @@ public:
     {
         auto* header = addChild<WindowHeader>();
         header->setLayoutHints({.fillWidth = true});
-        auto* title = header->setContent<Label>(m_draft.subject.empty() ? "Nuevo mensaje" : m_draft.subject);
+        auto* title = header->setContent<Label>(m_draft.subject.empty() ? tr("New Message") : m_draft.subject);
         title->setWeight(600);
         title->setTextAlignment(Label::TextAlignment::Center);
         title->setVerticallyCentered(true);
@@ -47,7 +48,7 @@ public:
         form->setLayoutHints({.fillWidth = true});
 
         // Cuenta remitente
-        Row* fromRow = addFormRow(form, "De:", 70);
+        Row* fromRow = addFormRow(form, tr("From:"), 70);
         m_from = fromRow->addChild<ComboBox>();
         m_from->setLayoutHints({.fillWidth = true});
         std::vector<std::string> titles;
@@ -61,10 +62,10 @@ public:
         m_from->setItems(titles);
         m_from->setCurrentIndex(current);
 
-        m_to = addTextField(form, "Para:", 70);
-        m_cc = addTextField(form, "Cc:", 70);
-        m_bcc = addTextField(form, "Cco:", 70);
-        m_subject = addTextField(form, "Asunto:", 70);
+        m_to = addTextField(form, tr("To:"), 70);
+        m_cc = addTextField(form, tr("Cc:"), 70);
+        m_bcc = addTextField(form, tr("Bcc:"), 70);
+        m_subject = addTextField(form, tr("Subject:"), 70);
         m_to->setText(m_draft.to);
         m_cc->setText(m_draft.cc);
         m_bcc->setText(m_draft.bcc);
@@ -88,10 +89,10 @@ public:
         bar->setMargins({16, 8, 16, 12});
         bar->setSpacing(8);
         bar->setLayoutHints({.fillWidth = true});
-        m_attach = bar->addChild<Button>("Adjuntar…");
+        m_attach = bar->addChild<Button>(tr("Attach…"));
         m_attach->onClicked = [this] { chooseFiles(); };
         bar->addStretch();
-        m_send = bar->addChild<Button>("Enviar");
+        m_send = bar->addChild<Button>(tr("Send"));
         m_send->onClicked = [this] { send(); };
 
         m_initialBody = m_body->text();
@@ -116,7 +117,7 @@ public:
         if (m_sending)
             return;
         if (m_accountIds.empty()) {
-            showError("No hay ninguna cuenta configurada.");
+            showError(tr("No account is configured."));
             return;
         }
         const int index = m_from->currentIndex();
@@ -126,18 +127,18 @@ public:
         const struct {
             const std::string& text;
             std::vector<mailcore::Address>& out;
-            const char* name;
-        } lists[] = {{m_to->text(), message.to, "Para"}, {m_cc->text(), message.cc, "Cc"},
-                     {m_bcc->text(), message.bcc, "Cco"}};
+            std::string name;
+        } lists[] = {{m_to->text(), message.to, tr("To")}, {m_cc->text(), message.cc, tr("Cc")},
+                     {m_bcc->text(), message.bcc, tr("Bcc")}};
         for (const auto& l : lists) {
             l.out = mailcore::parseAddressList(l.text);
             if (!l.text.empty() && l.out.empty()) {
-                showError(std::string("Dirección no válida en el campo ") + l.name + ".");
+                showError(tr("Invalid address in the %1 field.", {l.name}));
                 return;
             }
         }
         if (message.to.empty() && message.cc.empty() && message.bcc.empty()) {
-            showError("Indica al menos un destinatario.");
+            showError(tr("Enter at least one recipient."));
             return;
         }
         message.subject = m_subject->text();
@@ -150,13 +151,13 @@ public:
         m_controller.send(accountId, std::move(message), [this](bool ok, const std::string& text) {
             if (!ok) {
                 setSending(false);
-                showError("No se pudo enviar: " + text);
+                showError(tr("Could not send: %1", {text}));
                 return;
             }
             if (!text.empty() && m_controller.onStatus)
                 m_controller.onStatus(text, false); // aviso (p. ej. fallo al guardar en Enviados)
             else if (m_controller.onStatus)
-                m_controller.onStatus("Mensaje enviado", false);
+                m_controller.onStatus(tr("Message sent"), false);
             if (onSent)
                 onSent();
         });
@@ -169,7 +170,7 @@ private:
         m_send->setEnabled(!sending);
         m_attach->setEnabled(!sending);
         if (sending) {
-            m_status->setText("Enviando…");
+            m_status->setText(tr("Sending…"));
             m_status->setColor(Theme::current().disabledText);
             m_status->setVisible(true);
         }
@@ -186,7 +187,7 @@ private:
     {
         m_chooser = std::make_unique<FileChooser>(window());
         m_chooser->setMode(FileChooser::Mode::OpenFiles);
-        m_chooser->setTitle("Adjuntar archivos");
+        m_chooser->setTitle(tr("Attach Files"));
         m_chooser->onAccepted = [this](const std::vector<std::string>& paths, const std::string&) {
             for (const std::string& path : paths)
                 addAttachment(path);
@@ -200,12 +201,12 @@ private:
         constexpr size_t kLimit = 25 * 1024 * 1024;
         std::ifstream in(path, std::ios::binary | std::ios::ate);
         if (!in) {
-            showError("No se pudo leer " + path);
+            showError(tr("Could not read %1", {path}));
             return;
         }
         const std::streamsize size = in.tellg();
         if (size < 0 || size_t(size) > kLimit) {
-            showError("El archivo supera el límite de 25 MB: " + path);
+            showError(tr("The file exceeds the 25 MB limit: %1", {path}));
             return;
         }
         in.seekg(0);
@@ -265,7 +266,7 @@ public:
         : m_onFinished(std::move(onFinished))
         , m_window(std::make_unique<Window>())
     {
-        m_window->setTitle("Nuevo mensaje");
+        m_window->setTitle(tr("New Message"));
         m_window->setMinimumSize({560, 420});
         m_window->resize({720, 620});
 
@@ -290,10 +291,10 @@ private:
             m_onFinished(this);
             return;
         }
-        m_confirm = std::make_unique<ConfirmDialog>(m_window.get(), "¿Descartar este mensaje?",
-                                                    "Se perderá lo que has escrito.");
-        m_confirm->setConfirmText("Descartar");
-        m_confirm->setCancelText("Seguir editando");
+        m_confirm = std::make_unique<ConfirmDialog>(m_window.get(), tr("Discard this message?"),
+                                                    tr("What you have written will be lost."));
+        m_confirm->setConfirmText(tr("Discard"));
+        m_confirm->setCancelText(tr("Keep Editing"));
         m_confirm->setDestructive(true);
         m_confirm->onAccepted = [this] { m_onFinished(this); };
         m_confirm->show();

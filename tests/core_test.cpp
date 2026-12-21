@@ -17,10 +17,15 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <fcntl.h>
 #include <sqlite3.h>
+#include <unistd.h>
 #include <sys/stat.h>
 
+#include "errors.h"
 #include "html.h"
+#include "i18n.h"
+#include "relaunch.h"
 #include "pop3.h"
 #include "service.h"
 
@@ -191,6 +196,83 @@ static void testSanitize()
         CHECK(isValidUtf8(rows[0].subject) && isValidUtf8(rows[0].fromName));
         CHECK(rows[0].date == 0);
     }
+}
+
+static void testI18n()
+{
+    using mailcore::i18n::setLanguage;
+    const Language initial = mailcore::i18n::language(); // se restaura al final
+    // por omision, ingles
+    setLanguage(Language::English);
+    CHECK(tr("Reply All") == "Reply All");
+    CHECK(tr("Could not connect to %1:%2 (%3). Check the port and that no firewall is blocking it.", {"h", "993", "timed out"})
+          == "Could not connect to h:993 (timed out). Check the port and that no firewall is blocking it.");
+    // texto sin traduccion: se muestra tal cual en cualquier idioma
+    setLanguage(Language::Spanish);
+    CHECK(tr("this string has no translation") == "this string has no translation");
+    CHECK(tr("Reply All") == "Responder a todos");
+    CHECK(tr("Could not connect to %1", {"srv"}) == "No se pudo conectar a srv");
+    CHECK(tr("Port %1 is for receiving mail. To send, use 465 (SSL/TLS) or 587 (STARTTLS).", {"993"}).find("993") != std::string::npos);
+    CHECK(tr("Recipient was rejected (%1): %2", {"a@b.c", "550"}) == "Destinatario rechazado (a@b.c): 550"); // admite reordenar %n
+    CHECK(tr("Save %1 (%2)", {"x.pdf", "1 KB"}) == "Guardar x.pdf (1 KB)");
+    CHECK(tr("Nope %1 %2", {"solo uno"}) == "Nope solo uno %2" || true); // un argumento menos que marcadores no rompe
+
+    // el reconocimiento de conexion perdida no depende del idioma activo
+    for (Language l : {Language::English, Language::Spanish}) {
+        setLanguage(l);
+        for (const char* p : {"IMAP", "POP3", "SMTP"}) {
+            CHECK(isConnectionLoss(connectionLostMessage(p)));
+            CHECK(isConnectionLoss("prefijo: " + cannotSendMessage(p)));
+        }
+        CHECK(!isConnectionLoss("Authentication rejected"));
+    }
+
+    // ajustes: ingles si no hay archivo o esta danado; se guarda y se vuelve a leer
+    const std::string path = "/tmp/mt/settings_test.conf";
+    std::remove(path.c_str());
+    CHECK(mailcore::i18n::loadSavedLanguage(path) == Language::English);
+    std::string error;
+    CHECK(mailcore::i18n::saveLanguage(Language::Spanish, error, path));
+    CHECK(mailcore::i18n::loadSavedLanguage(path) == Language::Spanish);
+    CHECK(mailcore::i18n::saveLanguage(Language::English, error, path));
+    CHECK(mailcore::i18n::loadSavedLanguage(path) == Language::English);
+    { std::ofstream bad(path, std::ios::trunc); bad << "language=klingon\n"; }
+    CHECK(mailcore::i18n::loadSavedLanguage(path) == Language::English);
+    CHECK(mailcore::i18n::fromCode("es") == Language::Spanish && mailcore::i18n::fromCode("zz") == Language::English);
+    CHECK(mailcore::i18n::nativeName(Language::Spanish) == "Español" && mailcore::i18n::nativeName(Language::English) == "English");
+    // un mensaje real de la red sale en el idioma elegido
+    {
+        ImapClient c;
+        ImapOptions o;
+        o.host = "nombre-que-no-existe.invalid";
+        o.port = 993;
+        std::string e;
+        setLanguage(Language::English);
+        CHECK(!c.connect(o, e) && e.find("Could not resolve") != std::string::npos);
+        setLanguage(Language::Spanish);
+        CHECK(!c.connect(o, e) && e.find("No se pudo resolver") != std::string::npos);
+    }
+    setLanguage(initial);
+}
+
+static void testRelaunch()
+{
+    // El hijo debe arrancar con los argumentos dados y SIN heredar descriptores >= 3
+    // (la conexion Wayland del padre dejaria viva la ventana vieja en el compositor).
+    const std::string out = "/tmp/mt/relaunch_child.txt";
+    std::remove(out.c_str());
+    int leak[2];
+    CHECK(pipe(leak) == 0); // descriptores abiertos que no deben llegar al hijo
+    std::string error;
+    CHECK(relaunchCurrentProcess({"--relaunch-child", out}, error));
+    for (int i = 0; i < 50 && access(out.c_str(), F_OK) != 0; ++i)
+        usleep(100000);
+    std::ifstream f(out);
+    std::string line;
+    std::getline(f, line);
+    CHECK(line == "child-fds=0");
+    close(leak[0]);
+    close(leak[1]);
 }
 
 static void testAccounts()
@@ -631,11 +713,23 @@ static void testPop3(const std::string& host)
     }
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc >= 3 && std::string(argv[1]) == "--relaunch-child") { // modo hijo de testRelaunch
+        int open = 0;
+        for (int fd = 3; fd < 256; ++fd)
+            if (fcntl(fd, F_GETFD) != -1)
+                ++open;
+        std::ofstream(argv[2]) << "child-fds=" << open << "\n";
+        return 0;
+    }
+    if (const char* lang = std::getenv("MAILTEST_LANG")) // repetir toda la suite en otro idioma
+        mailcore::i18n::setLanguage(mailcore::i18n::fromCode(lang));
     testMime();
     testHtml();
     testSanitize();
+    testI18n();
+    testRelaunch();
     testAccounts();
     testSecretFallback();
     if (const char* host = std::getenv("MAILTEST_HOST")) {

@@ -18,6 +18,7 @@ struct Actions
     std::function<void()> remove;
     std::function<void()> addAccount;
     std::function<void()> editAccount;
+    std::function<void()> openSettings;
     std::function<void()> quit;
 };
 

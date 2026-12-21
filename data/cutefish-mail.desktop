@@ -1,8 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Correo
-Name[en]=Mail
-Comment=Cliente de correo para Cutefish
+Name=Mail
+Name[es]=Correo
+Comment=Mail client for Cutefish
+Comment[es]=Cliente de correo para Cutefish
 Exec=cutefish-mail
 Icon=cutefish-mail
 Categories=Network;Email;

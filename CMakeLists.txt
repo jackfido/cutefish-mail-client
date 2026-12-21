@@ -32,6 +32,9 @@ add_library(mailcore STATIC
     core/mime.cpp
     core/html.cpp
     core/log.cpp
+    core/i18n.cpp
+    core/i18n_es.cpp
+    core/relaunch.cpp
     core/imap.cpp
     core/pop3.cpp
     core/smtp.cpp
@@ -43,6 +46,15 @@ target_include_directories(mailcore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core)
 target_compile_options(mailcore PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
 target_link_libraries(mailcore PUBLIC
     OpenSSL::SSL OpenSSL::Crypto SQLite::SQLite3 PkgConfig::LIBSECRET Threads::Threads)
+
+# --- traducciones: todo tr("...") del codigo debe tener su version en espanol ---------
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    enable_testing()
+    add_test(NAME translations
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_translations.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
 
 # --- pruebas -------------------------------------------------------------------
 if(CUTEFISH_MAIL_BUILD_TESTS)

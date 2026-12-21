@@ -22,6 +22,7 @@
 #include <sstream>
 #include <thread>
 
+#include "i18n.h"
 #include "log.h"
 #include "mime.h"
 
@@ -123,7 +124,7 @@ public:
                                                                id.c_str(), nullptr);
                 Result r{ok != 0, {}};
                 if (!ok) {
-                    r.error = gerror ? gerror->message : "no se pudo guardar";
+                    r.error = gerror ? gerror->message : tr("could not be saved");
                     if (gerror)
                         g_error_free(gerror);
                 }
@@ -131,7 +132,7 @@ public:
             },
             8, result);
         if (!finished) {
-            error = "el servicio de llavero no responde";
+            error = tr("the keyring service is not responding");
             logLine("secret", error);
             return false;
         }
@@ -240,7 +241,7 @@ private:
         const std::string tmp = m_path + ".tmp";
         const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600); // nace 0600, sin ventana de lectura
         if (fd < 0) {
-            error = "No se pudo escribir " + tmp;
+            error = tr("Could not write %1", {tmp});
             return false;
         }
         std::string data;
@@ -249,7 +250,7 @@ private:
         const bool ok = ::write(fd, data.data(), data.size()) == ssize_t(data.size());
         ::close(fd);
         if (!ok || std::rename(tmp.c_str(), m_path.c_str()) != 0) {
-            error = "No se pudo guardar el archivo de contrasenas";
+            error = tr("Could not save the password file");
             return false;
         }
         return true;
@@ -285,12 +286,12 @@ bool FallbackSecretStore::storeWithConsent(const std::string& id, const std::str
         return true;
     }
     if (!allowFile) {
-        error = "KEYRING:No se pudo guardar la contrasena en el llavero del sistema (" + keyringError
-                + "). Instala y arranca un servicio de llavero (gnome-keyring o kwallet), o permite guardarla "
-                  "en un archivo local.";
+        error = "KEYRING:" + tr("Could not save the password in the system keyring (%1). Install and start a keyring "
+                                "service (gnome-keyring or kwallet), or allow saving it in a local file.",
+                                {keyringError});
         return false;
     }
-    logLine("secret", "guardando contrasena en archivo local por falta de llavero");
+    logLine("secret", "saving password to a local file because no keyring is available");
     return m_file->store(id, password, error);
 }
 
@@ -401,7 +402,7 @@ bool AccountStore::save(std::string& error) const
     {
         std::ofstream out(tmp, std::ios::trunc);
         if (!out) {
-            error = "No se pudo escribir " + tmp;
+            error = tr("Could not write %1", {tmp});
             return false;
         }
         for (const Account& a : m_accounts) {
@@ -423,13 +424,13 @@ bool AccountStore::save(std::string& error) const
             out << "syncWindow=" << a.syncWindow << "\n\n";
         }
         if (!out) {
-            error = "Error al escribir la configuracion";
+            error = tr("Error writing the configuration");
             return false;
         }
     }
     chmod(tmp.c_str(), 0600);
     if (std::rename(tmp.c_str(), m_path.c_str()) != 0) {
-        error = "No se pudo reemplazar " + m_path;
+        error = tr("Could not replace %1", {m_path});
         return false;
     }
     return true;

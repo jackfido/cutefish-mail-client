@@ -10,6 +10,7 @@
 #include <string>
 
 #include "app_controller.h"
+#include "tr.h"
 #include "core/log.h"
 #include "form_helpers.h"
 #include "ui/button.h"
@@ -34,9 +35,9 @@ public:
         setMargins({20, 8, 20, 16});
         setSpacing(8);
 
-        m_name = addTextField(this, "Nombre");
-        m_email = addTextField(this, "Correo");
-        m_password = addTextField(this, "Contraseña", 120, true);
+        m_name = addTextField(this, tr("Name"));
+        m_email = addTextField(this, tr("Email"));
+        m_password = addTextField(this, tr("Password"), 120, true);
         m_hint = addChild<Label>();
         m_hint->setFontSize(12);
         m_hint->setWrap(true);
@@ -44,39 +45,39 @@ public:
         m_hint->setLayoutHints({.fillWidth = true});
         m_hint->setVisible(false);
 
-        addSection("Servidor de entrada");
-        auto* protocolRow = addFormRow(this, "Protocolo");
+        addSection(tr("Incoming Server"));
+        auto* protocolRow = addFormRow(this, tr("Protocol"));
         m_protocol = protocolRow->addChild<ComboBox>(std::vector<std::string>{"IMAP", "POP3"});
         m_protocol->setLayoutHints({.fillWidth = true});
         m_protocol->onActivated = [this](int) { protocolChanged(); };
-        m_imapHost = addTextField(this, "Servidor");
-        auto* imapRow = addFormRow(this, "Puerto / seguridad");
+        m_imapHost = addTextField(this, tr("Server"));
+        auto* imapRow = addFormRow(this, tr("Port / security"));
         m_imapPort = imapRow->addChild<TextField>();
         m_imapPort->setLayoutHints({.preferredWidth = 80});
         m_imapSecurity = imapRow->addChild<ComboBox>(securityItems());
         m_imapSecurity->setLayoutHints({.fillWidth = true});
 
-        addSection("Servidor de salida (SMTP)");
-        m_smtpHost = addTextField(this, "Servidor");
-        auto* smtpRow = addFormRow(this, "Puerto / seguridad");
+        addSection(tr("Outgoing Server (SMTP)"));
+        m_smtpHost = addTextField(this, tr("Server"));
+        auto* smtpRow = addFormRow(this, tr("Port / security"));
         m_smtpPort = smtpRow->addChild<TextField>();
         m_smtpPort->setLayoutHints({.preferredWidth = 80});
         m_smtpSecurity = smtpRow->addChild<ComboBox>(securityItems());
         m_smtpSecurity->setLayoutHints({.fillWidth = true});
 
-        addSection("Avanzado");
-        m_username = addTextField(this, "Usuario");
-        m_username->setPlaceholder("(igual que el correo)");
-        auto* sigRow = addFormRow(this, "Firma");
+        addSection(tr("Advanced"));
+        m_username = addTextField(this, tr("Username"));
+        m_username->setPlaceholder(tr("(same as email)"));
+        auto* sigRow = addFormRow(this, tr("Signature"));
         m_signature = sigRow->addChild<TextArea>();
         m_signature->setLayoutHints({.fillWidth = true, .preferredHeight = 64});
-        m_leave = addChild<CheckBox>("Dejar una copia de los mensajes en el servidor (POP3)");
+        m_leave = addChild<CheckBox>(tr("Leave a copy of messages on the server (POP3)"));
         m_leave->setChecked(true);
         m_leave->setVisible(false);
-        m_fileSecret = addChild<CheckBox>("Guardar la contraseña en un archivo local, sin cifrar (solo permisos del usuario)");
+        m_fileSecret = addChild<CheckBox>(tr("Save the password in a local file, unencrypted (user permissions only)"));
         m_fileSecret->setVisible(false); // solo aparece si el llavero del sistema falla
-        m_insecure = addChild<CheckBox>("Aceptar certificados no verificados (servidores propios)");
-        m_plain = addChild<CheckBox>("Permitir contraseña sin cifrar (solo pruebas locales)");
+        m_insecure = addChild<CheckBox>(tr("Accept unverified certificates (self-hosted servers)"));
+        m_plain = addChild<CheckBox>(tr("Allow unencrypted password (local testing only)"));
 
         m_status = addChild<Label>();
         m_status->setWrap(true);
@@ -88,15 +89,15 @@ public:
         buttons->setSpacing(8);
         buttons->setLayoutHints({.fillWidth = true});
         if (m_existing) {
-            m_remove = buttons->addChild<Button>("Eliminar cuenta");
+            m_remove = buttons->addChild<Button>(tr("Delete Account"));
             m_remove->onClicked = [this] { confirmRemove(); };
         }
         buttons->addStretch();
-        m_test = buttons->addChild<Button>("Probar conexión");
+        m_test = buttons->addChild<Button>(tr("Test Connection"));
         m_test->onClicked = [this] { test(); };
-        auto* cancel = buttons->addChild<Button>("Cancelar");
+        auto* cancel = buttons->addChild<Button>(tr("Cancel"));
         cancel->onClicked = [this] { finish(); };
-        m_save = buttons->addChild<Button>("Guardar");
+        m_save = buttons->addChild<Button>(tr("Save"));
         m_save->onClicked = [this] { save(); };
 
         load();
@@ -108,9 +109,9 @@ public:
             if (p == "993" || p == "995") m_imapSecurity->setCurrentIndex(0);
             else if (p == "143" || p == "110") m_imapSecurity->setCurrentIndex(1);
             if (!isPop() && (p == "995" || p == "110"))
-                setStatus("El puerto " + p + " es de POP3: cambia el protocolo a POP3 o usa 993 (SSL/TLS) / 143 (STARTTLS).", true);
+                setStatus(tr("Port %1 is a POP3 port: switch the protocol to POP3 or use 993 (SSL/TLS) / 143 (STARTTLS).", {p}), true);
             else if (isPop() && (p == "993" || p == "143"))
-                setStatus("El puerto " + p + " es de IMAP: cambia el protocolo a IMAP o usa 995 (SSL/TLS) / 110 (STARTTLS).", true);
+                setStatus(tr("Port %1 is an IMAP port: switch the protocol to IMAP or use 995 (SSL/TLS) / 110 (STARTTLS).", {p}), true);
         };
         m_smtpPort->onEditingFinished = [this] {
             const std::string p = trimmed(m_smtpPort->text());
@@ -122,7 +123,7 @@ public:
     }
 
 private:
-    static std::vector<std::string> securityItems() { return {"SSL/TLS", "STARTTLS", "Ninguna"}; }
+    static std::vector<std::string> securityItems() { return {"SSL/TLS", "STARTTLS", tr("None")}; }
     static int securityIndex(mailcore::Security s)
     {
         return s == mailcore::Security::Tls ? 0 : s == mailcore::Security::StartTls ? 1 : 2;
@@ -175,7 +176,7 @@ private:
         m_leave->setVisible(a.protocol == mailcore::Protocol::Pop3);
         m_name->setText(a.displayName);
         m_email->setText(a.email);
-        m_password->setPlaceholder("(sin cambios)");
+        m_password->setPlaceholder(tr("(unchanged)"));
         m_imapHost->setText(a.imapHost);
         m_imapPort->setText(std::to_string(a.imapPort));
         m_imapSecurity->setCurrentIndex(securityIndex(a.imapSecurity));
@@ -206,9 +207,8 @@ private:
                                       || host.find("outlook") != std::string::npos
                                       || host.find("yahoo") != std::string::npos
                                       || host.find("mail.me.com") != std::string::npos;
-        m_hint->setText("Este proveedor exige una contraseña de aplicación (no tu contraseña normal), "
-                        "creada en la configuración de seguridad de tu cuenta. El inicio de sesión OAuth2 "
-                        "todavía no está soportado.");
+        m_hint->setText(tr("This provider requires an app password (not your regular password), created in your account's "
+                           "security settings. OAuth2 sign-in is not supported yet."));
         m_hint->setVisible(needsAppPassword);
     }
 
@@ -236,30 +236,30 @@ private:
                 out = uint16_t(v);
                 return true;
             } catch (...) {
-                error = std::string("Puerto ") + what + " no válido";
+                error = tr("Invalid %1 port", {what});
                 return false;
             }
         };
         if (a.email.find('@') == std::string::npos) {
-            error = "Escribe un correo válido";
+            error = tr("Enter a valid email address");
             return std::nullopt;
         }
         if (a.imapHost.empty() || a.smtpHost.empty()) {
-            error = "Indica los servidores IMAP y SMTP";
+            error = tr("Enter the incoming and outgoing servers");
             return std::nullopt;
         }
         if (!port(trimmed(m_imapPort->text()), "IMAP", a.imapPort) || !port(trimmed(m_smtpPort->text()), "SMTP", a.smtpPort))
             return std::nullopt;
         if (!isPop() && (a.imapPort == 995 || a.imapPort == 110)) {
-            error = "El puerto " + std::to_string(a.imapPort) + " es de POP3. Cambia el protocolo a POP3, o usa IMAP: 993 (SSL/TLS) o 143 (STARTTLS).";
+            error = tr("Port %1 is a POP3 port. Switch the protocol to POP3, or use IMAP: 993 (SSL/TLS) or 143 (STARTTLS).", {std::to_string(a.imapPort)});
             return std::nullopt;
         }
         if (isPop() && (a.imapPort == 993 || a.imapPort == 143)) {
-            error = "El puerto " + std::to_string(a.imapPort) + " es de IMAP. Cambia el protocolo a IMAP, o usa POP3: 995 (SSL/TLS) o 110 (STARTTLS).";
+            error = tr("Port %1 is an IMAP port. Switch the protocol to IMAP, or use POP3: 995 (SSL/TLS) or 110 (STARTTLS).", {std::to_string(a.imapPort)});
             return std::nullopt;
         }
         if (a.smtpPort == 993 || a.smtpPort == 143 || a.smtpPort == 995 || a.smtpPort == 110) {
-            error = "El puerto " + std::to_string(a.smtpPort) + " es de recepcion. Para enviar usa 465 (SSL/TLS) o 587 (STARTTLS).";
+            error = tr("Port %1 is for receiving mail. To send, use 465 (SSL/TLS) or 587 (STARTTLS).", {std::to_string(a.smtpPort)});
             return std::nullopt;
         }
         if (a.displayName.empty())
@@ -289,20 +289,20 @@ private:
             return;
         }
         if (m_password->text().empty() && !m_existing) {
-            setStatus("Escribe la contraseña", true);
+            setStatus(tr("Enter the password"), true);
             return;
         }
         std::string password = m_password->text();
         if (password.empty() && m_existing) {
-            setStatus("Escribe la contraseña para probar la conexión", true);
+            setStatus(tr("Enter the password to test the connection"), true);
             return;
         }
         setBusy(true);
-        setStatus("Probando conexión…", false);
+        setStatus(tr("Testing connection…"), false);
         m_controller.testAccount(*account, password, [this](bool ok, const std::string& message) {
             setBusy(false);
-            setStatus(ok ? "Conexión correcta (IMAP y SMTP)"
-                         : message + "\n\nDetalles técnicos en: " + mailcore::logFilePath(),
+            setStatus(ok ? tr("Connection successful (incoming and outgoing servers)")
+                         : message + "\n\n" + tr("Technical details in: %1", {mailcore::logFilePath()}),
                       !ok);
         });
     }
@@ -316,7 +316,7 @@ private:
             return;
         }
         if (!m_existing && m_password->text().empty()) {
-            setStatus("Escribe la contraseña", true);
+            setStatus(tr("Enter the password"), true);
             return;
         }
         const bool allowFile = m_fileSecret->isChecked();
@@ -327,7 +327,7 @@ private:
                 error = error.substr(8);
                 m_fileSecret->setVisible(true); // pedir permiso explicito para el archivo local
             }
-            setStatus(error + "\n\nDetalles técnicos en: " + mailcore::logFilePath(), true);
+            setStatus(error + "\n\n" + tr("Technical details in: %1", {mailcore::logFilePath()}), true);
             return;
         }
         finish();
@@ -335,10 +335,10 @@ private:
 
     void confirmRemove()
     {
-        m_confirm = std::make_unique<ConfirmDialog>(window(), "¿Eliminar cuenta?",
-                                                    "Se borrarán la cuenta, su contraseña guardada y el correo "
-                                                    "en caché. Los mensajes del servidor no se tocan.");
-        m_confirm->setConfirmText("Eliminar");
+        m_confirm = std::make_unique<ConfirmDialog>(window(), tr("Delete account?"),
+                                                    tr("The account, its saved password and the cached mail will be "
+                                                       "deleted. Messages on the server are not touched."));
+        m_confirm->setConfirmText(tr("Delete"));
         m_confirm->setDestructive(true);
         m_confirm->onAccepted = [this] {
             std::string error;
@@ -374,7 +374,7 @@ class AccountDialog
 public:
     AccountDialog(Window* parent, AppController& controller, std::optional<mailcore::Account> existing,
                   std::function<void()> onClosed = {})
-        : m_dialog(parent, existing ? "Editar cuenta" : "Añadir cuenta", 520)
+        : m_dialog(parent, existing ? tr("Edit Account") : tr("Add Account"), 520)
     {
         m_dialog.setHeight(existing ? 700 : 690);
         auto* form = m_dialog.setContent<AccountForm>(controller, std::move(existing));

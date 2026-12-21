@@ -13,6 +13,7 @@
 #include <cstring>
 #include <sys/stat.h>
 
+#include "i18n.h"
 #include "log.h"
 
 namespace mailcore {
@@ -47,7 +48,7 @@ std::string sslError()
     char text[256];
     unsigned long code = ERR_get_error();
     if (code == 0)
-        return "error TLS desconocido";
+        return tr("unknown TLS error");
     ERR_error_string_n(code, text, sizeof(text));
     return text;
 }
@@ -80,16 +81,15 @@ bool TlsSocket::connect(const std::string& host, uint16_t port, Security securit
     m_host = host;
     m_acceptInvalid = acceptInvalidCertificate;
 
-    logLine("net", "conectando a " + host + ":" + std::to_string(port)
-                       + (security == Security::Tls ? " (TLS)" : security == Security::StartTls ? " (STARTTLS)" : " (sin cifrar)")
-                       + (acceptInvalidCertificate ? " [certificado sin verificar]" : ""));
+    logLine("net", "connecting to " + host + ":" + std::to_string(port)
+                       + (security == Security::Tls ? " (TLS)" : security == Security::StartTls ? " (STARTTLS)" : " (plain)")
+                       + (acceptInvalidCertificate ? " [certificate not verified]" : ""));
     addrinfo hints{};
     hints.ai_socktype = SOCK_STREAM;
     addrinfo* results = nullptr;
     const int rc = getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &results);
     if (rc != 0) {
-        error = "No se pudo resolver " + host + ": " + gai_strerror(rc)
-                + ". Revisa el nombre del servidor y tu conexion a internet.";
+        error = tr("Could not resolve %1: %2. Check the server name and your internet connection.", {host, gai_strerror(rc)});
         logLine("net", error);
         return false;
     }
@@ -108,16 +108,16 @@ bool TlsSocket::connect(const std::string& host, uint16_t port, Security securit
             break;
         }
         const int code = errno;
-        error = std::string("No se pudo conectar a ") + host + ":" + std::to_string(port) + " ("
-                + (code == EAGAIN || code == EINPROGRESS ? "tiempo de espera agotado" : std::strerror(code))
-                + "). Revisa el puerto y que ningun firewall lo bloquee.";
+        const std::string reason = code == EAGAIN || code == EINPROGRESS ? tr("timed out") : std::string(std::strerror(code));
+        error = tr("Could not connect to %1:%2 (%3). Check the port and that no firewall is blocking it.",
+                   {host, std::to_string(port), reason});
         logLine("net", error);
         ::close(fd);
     }
     freeaddrinfo(results);
     if (m_fd < 0) {
         if (error.empty())
-            error = "No se pudo conectar a " + host;
+            error = tr("Could not connect to %1", {host});
         return false;
     }
     if (security == Security::Tls && !handshake(error)) {
@@ -130,7 +130,7 @@ bool TlsSocket::connect(const std::string& host, uint16_t port, Security securit
 bool TlsSocket::startTls(std::string& error)
 {
     if (m_fd < 0) {
-        error = "Sin conexion";
+        error = tr("Not connected");
         return false;
     }
     m_buffer.clear();
@@ -153,7 +153,7 @@ bool TlsSocket::handshake(std::string& error)
         SSL_CTX_set_verify(m_ctx, SSL_VERIFY_NONE, nullptr);
     } else {
         if (!loadCertificateAuthorities(m_ctx))
-            logLine("tls", "no se encontro ningun almacen de certificados de CA en el sistema");
+            logLine("tls", "no system CA certificate store found");
         SSL_CTX_set_verify(m_ctx, SSL_VERIFY_PEER, nullptr);
     }
     m_ssl = SSL_new(m_ctx);
@@ -168,17 +168,17 @@ bool TlsSocket::handshake(std::string& error)
     if (SSL_connect(m_ssl) != 1) {
         const long verify = SSL_get_verify_result(m_ssl);
         if (verify != X509_V_OK) {
-            error = std::string("Certificado no valido: ") + X509_verify_cert_error_string(verify)
-                    + ". Si es tu propio servidor, activa \"Aceptar certificados no verificados\" en los ajustes de la cuenta.";
+            error = tr("Invalid certificate: %1. If this is your own server, enable \"Accept unverified certificates\" in the account settings.",
+                       {X509_verify_cert_error_string(verify)});
         } else {
-            error = "Fallo el handshake TLS: " + sslError()
-                    + ". Comprueba que el puerto y el tipo de seguridad coinciden (993 = SSL/TLS, 143 = STARTTLS, "
-                      "465 = SSL/TLS, 587 = STARTTLS).";
+            error = tr("TLS handshake failed: %1. Check that the port and the security type match "
+                       "(993 = SSL/TLS, 143 = STARTTLS, 465 = SSL/TLS, 587 = STARTTLS).",
+                       {sslError()});
         }
         logLine("tls", error);
         return false;
     }
-    logLine("tls", std::string("handshake correcto: ") + SSL_get_version(m_ssl) + ", "
+    logLine("tls", std::string("handshake ok: ") + SSL_get_version(m_ssl) + ", "
                        + SSL_get_cipher_name(m_ssl));
     return true;
 }

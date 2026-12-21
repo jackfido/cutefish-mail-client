@@ -1,5 +1,7 @@
 #include "app_controller.h"
 
+#include "tr.h"
+
 #include <cctype>
 #include <chrono>
 #include <cstdint>
@@ -65,15 +67,17 @@ std::string formatDate(int64_t epoch, bool full)
     std::tm today{};
     localtime_r(&now, &today);
 
-    char buffer[64];
+    // Orden de fecha segun el idioma: dia/mes en espanol, anio-mes-dia en ingles.
+    const bool es = ::mailcore::i18n::language() == ::mailcore::Language::Spanish;
+    char buffer[64] = "";
     if (full)
-        std::strftime(buffer, sizeof(buffer), "%d/%m/%Y %H:%M", &tm);
+        std::strftime(buffer, sizeof(buffer), es ? "%d/%m/%Y %H:%M" : "%Y-%m-%d %H:%M", &tm);
     else if (tm.tm_year == today.tm_year && tm.tm_yday == today.tm_yday)
         std::strftime(buffer, sizeof(buffer), "%H:%M", &tm);
     else if (tm.tm_year == today.tm_year)
-        std::strftime(buffer, sizeof(buffer), "%d/%m", &tm);
+        std::strftime(buffer, sizeof(buffer), es ? "%d/%m" : "%m-%d", &tm);
     else
-        std::strftime(buffer, sizeof(buffer), "%d/%m/%y", &tm);
+        std::strftime(buffer, sizeof(buffer), es ? "%d/%m/%y" : "%y-%m-%d", &tm);
     return buffer;
 }
 
@@ -350,7 +354,7 @@ void AppController::saveAttachment(int index, std::string path)
     if (!row)
         return;
     m_service->saveAttachment(row->id, index, path, tracked([this, path](bool ok, const std::string& message) {
-        report(ok, ok ? "Adjunto guardado en " + path : message);
+        report(ok, ok ? tr("Attachment saved to %1", {path}) : message);
     }));
 }
 
@@ -394,7 +398,7 @@ std::optional<ComposeDraft> AppController::replyDraft(bool replyAll) const
     std::string signature;
     if (const auto a = m_accountStore->find(row->account); a && !a->signature.empty())
         signature = "\n-- \n" + a->signature + "\n";
-    draft.body = "\n\nEl " + formatDate(row->date, true) + ", " + who + " escribió:\n" + quoted(text) + "\n" + signature;
+    draft.body = "\n\n" + tr("On %1, %2 wrote:", {formatDate(row->date, true), who}) + "\n" + quoted(text) + "\n" + signature;
     return draft;
 }
 
@@ -409,10 +413,10 @@ std::optional<ComposeDraft> AppController::forwardDraft() const
                         ? row->subject
                         : "Fwd: " + row->subject;
     const std::string text = bodyText(const_cast<Database&>(m_db), row->id);
-    draft.body = "\n\n---------- Mensaje reenviado ----------\nDe: "
-                 + (row->fromName.empty() ? row->fromEmail : row->fromName + " <" + row->fromEmail + ">")
-                 + "\nFecha: " + formatDate(row->date, true) + "\nAsunto: " + row->subject
-                 + "\nPara: " + row->toList + "\n\n" + text;
+    const std::string sender = row->fromName.empty() ? row->fromEmail : row->fromName + " <" + row->fromEmail + ">";
+    draft.body = "\n\n" + tr("---------- Forwarded message ----------") + "\n" + tr("From: %1", {sender}) + "\n"
+                 + tr("Date: %1", {formatDate(row->date, true)}) + "\n" + tr("Subject: %1", {row->subject}) + "\n"
+                 + tr("To: %1", {row->toList}) + "\n\n" + text;
     return draft;
 }
 
@@ -443,7 +447,7 @@ bool AppController::updateAccount(const Account& account, const std::string& pas
                                   std::string& error)
 {
     if (!m_accountStore->update(account)) {
-        error = "La cuenta ya no existe";
+        error = tr("The account no longer exists");
         return false;
     }
     if (!password.empty() && !m_secrets->storeWithConsent(account.id, password, allowFileSecret, error))

@@ -95,7 +95,7 @@ struct HtmlView::Impl
     {
         Impl* self = from(info);
         if (buffer->type != kWKViewBufferTypeDMABuf) {
-            std::fprintf(stderr, "cutefish-mail: WebKit entrego un buffer en memoria compartida; no soportado\n");
+            std::fprintf(stderr, "cutefish-mail: WebKit delivered a shared-memory buffer; not supported\n");
             return;
         }
         std::vector<DmaBufImage::Plane> planes;

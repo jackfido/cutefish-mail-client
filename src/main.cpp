@@ -1,8 +1,10 @@
 // Cutefish Mail: cliente de correo nativo para Cutefish.
+#include <vector>
 #include <string>
 #include <cstdio>
 
 #include "app_controller.h"
+#include "core/i18n.h"
 #include "core/log.h"
 #include "mail_app.h"
 #include "ui/application.h"
@@ -13,6 +15,16 @@ using namespace cutefish::ui;
 int main(int argc, char** argv)
 {
     mailcore::installCrashHandler();
+    // Idioma: el guardado en ajustes; por omision, ingles. --lang=es|en lo fuerza solo para esta ejecucion.
+    mailcore::i18n::setLanguage(mailcore::i18n::loadSavedLanguage());
+    std::vector<std::string> relaunchArguments;
+    for (int i = 1; i < argc; ++i) {
+        const std::string argument = argv[i];
+        if (argument.rfind("--lang=", 0) == 0)
+            mailcore::i18n::setLanguage(mailcore::i18n::fromCode(argument.substr(7), mailcore::i18n::language()));
+        else
+            relaunchArguments.push_back(argument); // al reiniciar se usa el idioma recien guardado
+    }
     Application application(argc, argv);
     application.setApplicationId("cutefish-mail");
 
@@ -31,6 +43,7 @@ int main(int argc, char** argv)
     }
 
     mail::MailApp mailApp(application, controller);
+    mailApp.setLaunchArguments(relaunchArguments);
     mailApp.show();
     return application.run();
 }

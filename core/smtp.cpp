@@ -4,7 +4,9 @@
 #include <cctype>
 #include <cstdlib>
 
+#include "errors.h"
 #include "hints.h"
+#include "i18n.h"
 #include "log.h"
 #include "mime.h"
 
@@ -31,7 +33,7 @@ bool readReply(TlsSocket& socket, Reply& reply, std::string& error)
     for (;;) {
         std::string line;
         if (!socket.readLine(line) || line.size() < 3) {
-            error = "Se perdio la conexion con el servidor SMTP";
+            error = connectionLostMessage("SMTP");
             return false;
         }
         reply.code = std::atoi(line.substr(0, 3).c_str());
@@ -46,7 +48,7 @@ bool exchange(TlsSocket& socket, const std::string& command, Reply& reply, std::
 {
     logLine("smtp", "> " + (secret ? std::string("AUTH ****") : command.substr(0, 100)));
     if (!socket.writeAll(command + "\r\n")) {
-        error = "No se pudo enviar el comando SMTP";
+        error = cannotSendMessage("SMTP");
         return false;
     }
     if (!readReply(socket, reply, error)) {
@@ -143,26 +145,25 @@ bool authenticate(TlsSocket& socket, const SmtpOptions& o, const Reply& ehlo, st
     auto offered = [&](const char* name) {
         return std::find(mechanisms.begin(), mechanisms.end(), name) != mechanisms.end();
     };
-    logLine("smtp", "mecanismos AUTH anunciados: "
-                        + (mechanisms.empty() ? std::string("(ninguno)") : [&] {
+    logLine("smtp", "advertised AUTH mechanisms: "
+                        + (mechanisms.empty() ? std::string("(none)") : [&] {
                               std::string joined;
                               for (const std::string& m : mechanisms)
                                   joined += (joined.empty() ? "" : " ") + m;
                               return joined;
                           }()));
     if (mechanisms.empty()) {
-        error = "El servidor SMTP no ofrece autenticacion. Si usas el puerto 587 o 25, activa STARTTLS; "
-                "muchos servidores solo ofrecen AUTH despues de cifrar la conexion.";
+        error = tr("The SMTP server offers no authentication. If you use port 587 or 25, enable STARTTLS; "
+                   "many servers only offer AUTH after the connection is encrypted.");
         return false;
     }
     if (!offered("PLAIN") && !offered("LOGIN")) {
-        error = "El servidor solo ofrece mecanismos de autenticacion no soportados (" + mechanisms.front()
-                + "...). Este cliente soporta PLAIN y LOGIN.";
+        error = tr("The server only offers unsupported authentication mechanisms (%1...). This client supports PLAIN and LOGIN.",
+                   {mechanisms.front()});
         return false;
     }
 
     Reply reply;
-    const std::string rejected = "Autenticacion SMTP rechazada";
     if (offered("PLAIN")) {
         if (authPlain(socket, o, reply, error))
             return true;
@@ -172,14 +173,14 @@ bool authenticate(TlsSocket& socket, const SmtpOptions& o, const Reply& ehlo, st
             cancelAuth(socket);
         // credenciales malas, o no hay otro mecanismo: no insistir (evita bloqueos de la cuenta)
         if (reply.code == 535 || !offered("LOGIN")) {
-            error = rejected + " (" + reply.text() + "). " + authenticationHint(o.host);
+            error = tr("SMTP authentication rejected (%1). %2", {reply.text(), authenticationHint(o.host)});
             return false;
         }
         // PLAIN rechazado por otro motivo: se prueba LOGIN
     }
     const bool ok = authLogin(socket, o, reply, error);
     if (!ok && error.empty())
-        error = rejected + " (" + reply.text() + "). " + authenticationHint(o.host);
+        error = tr("SMTP authentication rejected (%1). %2", {reply.text(), authenticationHint(o.host)});
     return ok;
 }
 
@@ -194,25 +195,25 @@ bool openSession(TlsSocket& socket, const SmtpOptions& o, std::string& error)
         return false;
     if (reply.code != 220) {
         error = reply.code == 0 || reply.code == 3 || reply.text().rfind("OK", 0) == 0
-                    ? "Ese puerto no parece ser de SMTP (envio). Los habituales son 465 (SSL/TLS) y 587 (STARTTLS)."
-                    : "Saludo SMTP inesperado: " + reply.text();
+                    ? tr("That port does not look like SMTP (sending). The usual ones are 465 (SSL/TLS) and 587 (STARTTLS).")
+                    : tr("Unexpected SMTP greeting: %1", {reply.text()});
         return false;
     }
     if (!exchange(socket, "EHLO " + o.clientName, reply, error))
         return false;
     if (reply.code != 250) {
-        error = "EHLO rechazado: " + reply.text();
+        error = tr("EHLO was rejected: %1", {reply.text()});
         return false;
     }
     if (o.security == Security::StartTls) {
         if (!hasExtension(reply, "STARTTLS")) {
-            error = "El servidor SMTP no soporta STARTTLS";
+            error = tr("The SMTP server does not support STARTTLS");
             return false;
         }
         if (!exchange(socket, "STARTTLS", reply, error))
             return false;
         if (reply.code != 220) {
-            error = "STARTTLS rechazado: " + reply.text();
+            error = tr("STARTTLS was rejected: %1", {reply.text()});
             return false;
         }
         if (!socket.startTls(error))
@@ -220,14 +221,14 @@ bool openSession(TlsSocket& socket, const SmtpOptions& o, std::string& error)
         if (!exchange(socket, "EHLO " + o.clientName, reply, error))
             return false;
         if (reply.code != 250) {
-            error = "EHLO rechazado: " + reply.text();
+            error = tr("EHLO was rejected: %1", {reply.text()});
             return false;
         }
     }
 
     if (!o.username.empty()) {
         if (!socket.isEncrypted() && !o.allowPlaintextLogin) {
-            error = "La conexion no esta cifrada; se rechazo enviar la contrasena";
+            error = tr("The connection is not encrypted; refusing to send the password");
             return false;
         }
         if (!authenticate(socket, o, reply, error))
@@ -253,17 +254,17 @@ bool smtpSend(const SmtpOptions& o, const std::string& from, const std::vector<s
               const std::string& rawMessage, std::string& error)
 {
     if (!cleanAddress(from)) {
-        error = "Remitente no valido";
+        error = tr("Invalid sender");
         return false;
     }
     for (const std::string& r : recipients) {
         if (!cleanAddress(r)) {
-            error = "Destinatario no valido: " + r;
+            error = tr("Invalid recipient: %1", {r});
             return false;
         }
     }
     if (recipients.empty()) {
-        error = "Falta al menos un destinatario";
+        error = tr("At least one recipient is required");
         return false;
     }
 
@@ -275,21 +276,21 @@ bool smtpSend(const SmtpOptions& o, const std::string& from, const std::vector<s
     if (!exchange(socket, "MAIL FROM:<" + from + ">", reply, error))
         return false;
     if (reply.code != 250) {
-        error = "Remitente rechazado: " + reply.text();
+        error = tr("Sender was rejected: %1", {reply.text()});
         return false;
     }
     for (const std::string& r : recipients) {
         if (!exchange(socket, "RCPT TO:<" + r + ">", reply, error))
             return false;
         if (reply.code != 250 && reply.code != 251) {
-            error = "Destinatario rechazado (" + r + "): " + reply.text();
+            error = tr("Recipient was rejected (%1): %2", {r, reply.text()});
             return false;
         }
     }
     if (!exchange(socket, "DATA", reply, error))
         return false;
     if (reply.code != 354) {
-        error = "DATA rechazado: " + reply.text();
+        error = tr("DATA was rejected: %1", {reply.text()});
         return false;
     }
 
@@ -307,13 +308,13 @@ bool smtpSend(const SmtpOptions& o, const std::string& from, const std::vector<s
         data += "\r\n";
     data += ".\r\n";
     if (!socket.writeAll(data)) {
-        error = "No se pudo enviar el mensaje";
+        error = tr("Could not send the message");
         return false;
     }
     if (!readReply(socket, reply, error))
         return false;
     if (reply.code != 250) {
-        error = "El servidor rechazo el mensaje: " + reply.text();
+        error = tr("The server rejected the message: %1", {reply.text()});
         return false;
     }
     std::string ignored;

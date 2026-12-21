@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "actions.h"
+#include "tr.h"
 #include "app_controller.h"
 #include "base/paths.h"
 #include "core/html.h"
@@ -77,11 +78,11 @@ public:
         m_toolbar = addChild<Row>();
         m_toolbar->setSpacing(8);
         m_toolbar->setLayoutHints({.fillWidth = true});
-        m_reply = addButton("Responder", [this] { call(m_actions.reply); });
-        m_replyAll = addButton("Responder a todos", [this] { call(m_actions.replyAll); });
-        m_forward = addButton("Reenviar", [this] { call(m_actions.forward); });
-        m_flag = addButton("Destacar", [this] { call(m_actions.toggleFlagged); });
-        m_delete = addButton("Eliminar", [this] { call(m_actions.remove); });
+        m_reply = addButton(tr("Reply"), [this] { call(m_actions.reply); });
+        m_replyAll = addButton(tr("Reply All"), [this] { call(m_actions.replyAll); });
+        m_forward = addButton(tr("Forward"), [this] { call(m_actions.forward); });
+        m_flag = addButton(tr("Flag"), [this] { call(m_actions.toggleFlagged); });
+        m_delete = addButton(tr("Delete"), [this] { call(m_actions.remove); });
 
         m_attachments = addChild<Row>();
         m_attachments->setSpacing(8);
@@ -96,18 +97,18 @@ public:
         m_viewBar = addChild<Row>();
         m_viewBar->setSpacing(8);
         m_viewBar->setLayoutHints({.fillWidth = true});
-        m_remoteLabel = m_viewBar->addChild<Label>("Se bloquearon las imágenes remotas para proteger tu privacidad.");
+        m_remoteLabel = m_viewBar->addChild<Label>(tr("Remote images were blocked to protect your privacy."));
         m_remoteLabel->setFontSize(12);
         m_remoteLabel->setColor(Theme::current().disabledText);
         m_remoteLabel->setVerticallyCentered(true);
-        m_loadRemote = m_viewBar->addChild<Button>("Cargar imágenes");
+        m_loadRemote = m_viewBar->addChild<Button>(tr("Load Images"));
         m_loadRemote->onClicked = [this] {
             if (const auto row = m_controller.selected())
                 m_remoteAllowedFor = row->id;
             update();
         };
         m_viewBar->addStretch();
-        m_toggle = m_viewBar->addChild<Button>("Ver como texto");
+        m_toggle = m_viewBar->addChild<Button>(tr("View as Text"));
         m_toggle->onClicked = [this] {
             m_forceText = !m_forceText;
             update();
@@ -142,8 +143,8 @@ public:
             v->setVisible(has);
 
         if (!has) {
-            m_subject->setText(m_controller.accounts().empty() ? "Añade una cuenta para empezar"
-                                                                : "Ningún mensaje seleccionado");
+            m_subject->setText(m_controller.accounts().empty() ? tr("Add an account to get started")
+                                                                : tr("No message selected"));
             m_body->setText({});
             m_body->setVisible(true);
             showHtml(false);
@@ -152,22 +153,22 @@ public:
             return;
         }
 
-        m_subject->setText(row->subject.empty() ? "(sin asunto)" : row->subject);
-        m_from->setText("De: " + (row->fromName.empty() ? row->fromEmail : row->fromName + " <" + row->fromEmail + ">"));
-        std::string to = "Para: " + row->toList;
+        m_subject->setText(row->subject.empty() ? tr("(no subject)") : row->subject);
+        m_from->setText(tr("From: %1", {row->fromName.empty() ? row->fromEmail : row->fromName + " <" + row->fromEmail + ">"}));
+        std::string to = tr("To: %1", {row->toList});
         if (!row->ccList.empty())
-            to += "   Cc: " + row->ccList;
+            to += "   " + tr("Cc: %1", {row->ccList});
         m_to->setText(to);
         m_date->setText(formatDate(row->date, true));
-        m_flag->setText(row->flagged() ? "Quitar destacado" : "Destacar");
-        m_delete->setText(m_controller.inTrash() ? "Eliminar definitivamente" : "Eliminar");
+        m_flag->setText(row->flagged() ? tr("Unflag") : tr("Flag"));
+        m_delete->setText(m_controller.inTrash() ? tr("Delete Permanently") : tr("Delete"));
 
         mailcore::StoredBody body;
         if (m_controller.selectedBody(body)) {
             showBody(row->id, body);
             showAttachments(body.attachments);
         } else {
-            m_body->setText("Cargando mensaje…");
+            m_body->setText(tr("Loading message…"));
             m_body->setVisible(true);
             showHtml(false);
             m_viewBar->setVisible(false);
@@ -188,6 +189,7 @@ private:
 
     void showBody(int64_t messageId, const mailcore::StoredBody& body)
     {
+        (void)messageId; // solo lo usa el visor HTML (compilacion con WebKit)
         const bool htmlAvailable = !body.html.empty() && m_htmlOk;
 #ifdef CUTEFISH_MAIL_WEBKIT
         if (htmlAvailable && !m_forceText) {
@@ -202,7 +204,7 @@ private:
             showHtml(true);
             m_remoteLabel->setVisible(doc.hasRemoteContent && !allowRemote);
             m_loadRemote->setVisible(doc.hasRemoteContent && !allowRemote);
-            m_toggle->setText("Ver como texto");
+            m_toggle->setText(tr("View as Text"));
             m_toggle->setVisible(true);
             m_viewBar->setVisible(true);
             return;
@@ -212,13 +214,13 @@ private:
         showHtml(false);
         m_body->setVisible(true);
         constexpr size_t kMaxShown = 2 * 1024 * 1024; // un cuerpo gigante no debe congelar ni agotar la memoria del widget
-        m_body->setText(body.text.empty() ? "(mensaje sin contenido de texto)"
+        m_body->setText(body.text.empty() ? tr("(message has no text content)")
                         : body.text.size() > kMaxShown
-                            ? mailcore::clampUtf8(body.text, kMaxShown) + "\n\n[Mensaje truncado: demasiado largo para mostrarlo]"
+                            ? mailcore::clampUtf8(body.text, kMaxShown) + "\n\n" + tr("[Message truncated: too long to display]")
                             : body.text);
         m_remoteLabel->setVisible(false);
         m_loadRemote->setVisible(false);
-        m_toggle->setText("Ver como HTML");
+        m_toggle->setText(tr("View as HTML"));
         m_toggle->setVisible(htmlAvailable);
         m_viewBar->setVisible(htmlAvailable);
     }
@@ -251,7 +253,7 @@ private:
         for (size_t i = 0; i < m_attachmentButtons.size(); ++i) {
             Button* b = m_attachmentButtons[i];
             if (i < list.size()) {
-                b->setText("Guardar " + list[i].filename + " (" + humanSize(list[i].size) + ")");
+                b->setText(tr("Save %1 (%2)", {list[i].filename, humanSize(list[i].size)}));
                 b->setVisible(true);
             } else {
                 b->setVisible(false);
@@ -266,7 +268,7 @@ private:
         const mailcore::AttachmentInfo info = m_attachmentInfo[size_t(slot)];
         m_chooser = std::make_unique<FileChooser>(window());
         m_chooser->setMode(FileChooser::Mode::SaveFile);
-        m_chooser->setTitle("Guardar adjunto");
+        m_chooser->setTitle(tr("Save Attachment"));
         m_chooser->setCurrentFile(cutefish::base::paths::userDirectory(cutefish::base::paths::UserDirectory::Downloads)
                                   + "/" + info.filename);
         m_chooser->onAccepted = [this, index = info.index](const std::vector<std::string>& paths, const std::string&) {

@@ -102,9 +102,9 @@ void dumpTrace(const char* title, const char* detail)
             writeAll(fd, detail);
             writeAll(fd, ")");
         }
-        writeAll(fd, " ===\nPila de llamadas (la mas reciente arriba):\n");
+        writeAll(fd, " ===\nCall stack (most recent call first):\n");
         backtrace_symbols_fd(frames, count, fd);
-        writeAll(fd, "=== fin de la pila; adjunta esto al reportar el fallo ===\n");
+        writeAll(fd, "=== end of call stack; please attach this to the bug report ===\n");
     }
 }
 
@@ -118,17 +118,17 @@ void onTerminate()
     } catch (const std::exception& e) {
         std::snprintf(what, sizeof(what), "%s", e.what());
     } catch (...) {
-        std::snprintf(what, sizeof(what), "excepcion desconocida");
+        std::snprintf(what, sizeof(what), "unknown exception");
     }
-    dumpTrace("excepcion no capturada", what);
+    dumpTrace("uncaught exception", what);
     std::signal(SIGABRT, SIG_DFL);
     std::abort();
 }
 
 void onSignal(int sig)
 {
-    dumpTrace("senal fatal", sig == SIGSEGV ? "SIGSEGV" : sig == SIGABRT ? "SIGABRT" : sig == SIGFPE ? "SIGFPE"
-                                                         : sig == SIGBUS ? "SIGBUS" : "senal");
+    dumpTrace("fatal signal", sig == SIGSEGV ? "SIGSEGV" : sig == SIGABRT ? "SIGABRT" : sig == SIGFPE ? "SIGFPE"
+                                                         : sig == SIGBUS ? "SIGBUS" : "signal");
     std::signal(sig, SIG_DFL);
     ::raise(sig);
 }
@@ -138,7 +138,7 @@ void onSignal(int sig)
 void installCrashHandler()
 {
     const std::string path = logFilePath();
-    logLine("inicio", "cutefish-mail arrancado"); // crea la carpeta y el archivo
+    logLine("start", "cutefish-mail started"); // crea la carpeta y el archivo
     g_crashFd = ::open(path.c_str(), O_WRONLY | O_APPEND | O_CLOEXEC);
     void* warm[4];
     backtrace(warm, 4); // precarga libgcc: tras un bad_alloc ya no se podria

@@ -1,5 +1,7 @@
 #include "database.h"
 
+#include "i18n.h"
+
 #include <string_view>
 #include <utility>
 #include <sqlite3.h>
@@ -110,7 +112,7 @@ bool Database::open(const std::string& pathIn, std::string& error)
     }
     if (sqlite3_open_v2(path.c_str(), &m_db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
                         nullptr) != SQLITE_OK) {
-        error = std::string("No se pudo abrir la base de datos: ") + sqlite3_errmsg(m_db);
+        error = tr("Could not open the database: %1", {sqlite3_errmsg(m_db)});
         return false;
     }
     const char* schema = R"sql(
@@ -137,7 +139,7 @@ bool Database::open(const std::string& pathIn, std::string& error)
     )sql";
     char* message = nullptr;
     if (sqlite3_exec(m_db, schema, nullptr, nullptr, &message) != SQLITE_OK) {
-        error = message ? message : "Error al crear el esquema";
+        error = message ? message : tr("Error creating the database schema");
         sqlite3_free(message);
         return false;
     }

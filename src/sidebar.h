@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "app_controller.h"
+#include "tr.h"
 #include "ui/combo_box.h"
 #include "ui/label.h"
 #include "ui/layout.h"
@@ -23,12 +24,12 @@ inline std::string folderTitle(const mailcore::FolderRow& f)
 {
     using mailcore::FolderRole;
     switch (f.role) {
-    case FolderRole::Inbox: return "Entrada";
-    case FolderRole::Sent: return "Enviados";
-    case FolderRole::Drafts: return "Borradores";
-    case FolderRole::Trash: return "Papelera";
-    case FolderRole::Junk: return "Spam";
-    case FolderRole::Archive: return "Archivo";
+    case FolderRole::Inbox: return tr("Inbox");
+    case FolderRole::Sent: return tr("Sent");
+    case FolderRole::Drafts: return tr("Drafts");
+    case FolderRole::Trash: return tr("Trash");
+    case FolderRole::Junk: return tr("Junk");
+    case FolderRole::Archive: return tr("Archive");
     default: return f.name;
     }
 }

@@ -14,6 +14,9 @@
 #include <vector>
 
 #include "account_dialog.h"
+#include "core/relaunch.h"
+#include "settings_dialog.h"
+#include "tr.h"
 #include "actions.h"
 #include "app_controller.h"
 #include "compose_window.h"
@@ -47,7 +50,7 @@ public:
     {
         auto* header = addChild<WindowHeader>();
         header->setLayoutHints({.fillWidth = true});
-        auto* title = header->setContent<Label>("Correo");
+        auto* title = header->setContent<Label>(tr("Mail"));
         title->setWeight(600);
         title->setTextAlignment(Label::TextAlignment::Center);
         title->setVerticallyCentered(true);
@@ -56,9 +59,9 @@ public:
         toolbar->setMargins({12, 6, 12, 6});
         toolbar->setSpacing(8);
         toolbar->setLayoutHints({.fillWidth = true});
-        auto* compose = toolbar->addChild<Button>("Nuevo mensaje");
+        auto* compose = toolbar->addChild<Button>(tr("New Message"));
         compose->onClicked = [&actions] { if (actions.newMessage) actions.newMessage(); };
-        auto* refresh = toolbar->addChild<Button>("Actualizar");
+        auto* refresh = toolbar->addChild<Button>(tr("Refresh"));
         refresh->onClicked = [&actions] { if (actions.refresh) actions.refresh(); };
         toolbar->addStretch();
         m_busy = toolbar->addChild<Label>();
@@ -87,7 +90,7 @@ public:
     Sidebar* sidebar() const { return m_sidebar; }
     MessageListPanel* list() const { return m_list; }
     Reader* reader() const { return m_reader; }
-    void setBusy(bool busy) { m_busy->setText(busy ? "Sincronizando…" : ""); }
+    void setBusy(bool busy) { m_busy->setText(busy ? tr("Syncing…") : ""); }
 
 private:
     Sidebar* m_sidebar;
@@ -106,7 +109,7 @@ public:
     {
         buildActions();
 
-        m_window.setTitle("Correo");
+        m_window.setTitle(tr("Mail"));
         m_window.setMinimumSize({880, 500});
         m_window.resize({1180, 740});
         auto view = std::make_unique<MailView>(m_controller, m_actions);
@@ -120,6 +123,9 @@ public:
         wireController();
         refreshAll();
     }
+
+    // Argumentos con los que se reinicia la aplicacion (los de la linea de comandos, sin argv[0] ni --lang).
+    void setLaunchArguments(std::vector<std::string> arguments) { m_launchArguments = std::move(arguments); }
 
     void show()
     {
@@ -146,6 +152,14 @@ private:
             if (auto a = m_controller.account(m_controller.currentAccount()))
                 openAccountDialog(*a);
         };
+        m_actions.openSettings = [this] {
+            m_settingsDialog.reset();
+            m_settingsDialog = std::make_unique<SettingsDialog>(&m_window, [this] {
+                // se muestra fuera del callback del dialogo que se acaba de cerrar
+                m_app.loop().post([this] { promptRestart(); });
+            });
+            m_settingsDialog->show();
+        };
         m_actions.quit = [this] { m_app.quit(); };
     }
 
@@ -159,28 +173,30 @@ private:
     {
         m_menu = std::make_unique<Menu>();
 
-        Menu* app = m_menu->addSubmenu("Correo");
+        Menu* app = m_menu->addSubmenu(tr("Mail"));
         app->setRole(MenuRole::Application);
-        app->addItem("Añadir cuenta…", guarded(m_actions.addAccount));
-        m_editAccountItem = app->addItem("Ajustes de la cuenta actual…", guarded(m_actions.editAccount));
+        app->addItem(tr("Add Account…"), guarded(m_actions.addAccount));
+        m_editAccountItem = app->addItem(tr("Current Account Settings…"), guarded(m_actions.editAccount));
         app->addSeparator();
-        app->addItem("Salir", guarded(m_actions.quit), "Ctrl+Q");
+        app->addItem(tr("Settings…"), guarded(m_actions.openSettings), "Ctrl+,");
+        app->addSeparator();
+        app->addItem(tr("Quit"), guarded(m_actions.quit), "Ctrl+Q");
         m_appMenu = app;
 
-        Menu* mailbox = m_menu->addSubmenu("Buzón");
-        mailbox->addItem("Nuevo mensaje", guarded(m_actions.newMessage), "Ctrl+N");
-        mailbox->addItem("Actualizar", guarded(m_actions.refresh), "F5");
+        Menu* mailbox = m_menu->addSubmenu(tr("Mailbox"));
+        mailbox->addItem(tr("New Message"), guarded(m_actions.newMessage), "Ctrl+N");
+        mailbox->addItem(tr("Refresh"), guarded(m_actions.refresh), "F5");
 
-        Menu* message = m_menu->addSubmenu("Mensaje");
+        Menu* message = m_menu->addSubmenu(tr("Message"));
         m_messageMenu = message;
-        m_replyItem = message->addItem("Responder", guarded(m_actions.reply), "Ctrl+R");
-        m_replyAllItem = message->addItem("Responder a todos", guarded(m_actions.replyAll), "Ctrl+Shift+R");
-        m_forwardItem = message->addItem("Reenviar", guarded(m_actions.forward), "Ctrl+Shift+F");
+        m_replyItem = message->addItem(tr("Reply"), guarded(m_actions.reply), "Ctrl+R");
+        m_replyAllItem = message->addItem(tr("Reply All"), guarded(m_actions.replyAll), "Ctrl+Shift+R");
+        m_forwardItem = message->addItem(tr("Forward"), guarded(m_actions.forward), "Ctrl+Shift+F");
         message->addSeparator();
-        m_readItem = message->addItem("Marcar como leído / no leído", guarded(m_actions.toggleRead), "Ctrl+Shift+U");
-        m_flagItem = message->addItem("Destacar / quitar destacado", guarded(m_actions.toggleFlagged), "Ctrl+Shift+L");
+        m_readItem = message->addItem(tr("Mark as Read / Unread"), guarded(m_actions.toggleRead), "Ctrl+Shift+U");
+        m_flagItem = message->addItem(tr("Flag / Unflag"), guarded(m_actions.toggleFlagged), "Ctrl+Shift+L");
         message->addSeparator();
-        m_deleteItem = message->addItem("Eliminar", guarded(m_actions.remove), "Supr");
+        m_deleteItem = message->addItem(tr("Delete"), guarded(m_actions.remove), tr("Del"));
 
         m_app.setMainMenu(m_menu.get());
     }
@@ -199,6 +215,7 @@ private:
         m_window.addShortcut(ctrlShift, key::letter('l'), guarded(m_actions.toggleFlagged));
         m_window.addShortcut(0, key::Delete, guarded(m_actions.remove));
         m_window.addShortcut(ctrl, key::letter('q'), guarded(m_actions.quit));
+        m_window.addShortcut(ctrl, uint32_t(','), guarded(m_actions.openSettings)); // keysym de la coma
     }
 
     void wireController()
@@ -214,7 +231,7 @@ private:
         m_controller.onBusyChanged = [this](bool busy) { m_view->setBusy(busy); };
         m_controller.onStatus = [this](const std::string& message, bool isError) {
             if (!message.empty())
-                m_toast.show(isError ? "Error: " + message : message,
+                m_toast.show(isError ? tr("Error: %1", {message}) : message,
                              isError ? Toast::Long : Toast::Normal);
         };
     }
@@ -296,7 +313,7 @@ private:
         pid_t pid = 0;
         const char* argv[] = {"xdg-open", url.c_str(), nullptr};
         if (posix_spawnp(&pid, "xdg-open", nullptr, nullptr, const_cast<char* const*>(argv), environ) != 0)
-            m_toast.show("No se pudo abrir el enlace en el navegador", Toast::Long);
+            m_toast.show(tr("Could not open the link in the browser"), Toast::Long);
     }
 
     void openCompose(ComposeDraft draft)
@@ -328,6 +345,22 @@ private:
         m_accountDialog->show();
     }
 
+    void promptRestart()
+    {
+        m_confirm = std::make_unique<ConfirmDialog>(&m_window, tr("Restart Mail?"),
+                                                    tr("The language was changed. Mail needs to restart to apply it."));
+        m_confirm->setConfirmText(tr("Restart Now"));
+        m_confirm->setCancelText(tr("Later"));
+        m_confirm->onAccepted = [this] {
+            std::string error;
+            if (mailcore::relaunchCurrentProcess(m_launchArguments, error))
+                m_app.loop().post([this] { m_app.quit(); }); // tras salir del callback del dialogo
+            else
+                m_toast.show(tr("Error: %1", {error}), Toast::Long);
+        };
+        m_confirm->show();
+    }
+
     void removeSelected()
     {
         if (!m_controller.selected())
@@ -336,9 +369,9 @@ private:
             m_controller.deleteSelected();
             return;
         }
-        m_confirm = std::make_unique<ConfirmDialog>(&m_window, "¿Eliminar definitivamente?",
-                                                    "Este mensaje se borrará del servidor y no se podrá recuperar.");
-        m_confirm->setConfirmText("Eliminar");
+        m_confirm = std::make_unique<ConfirmDialog>(&m_window, tr("Delete permanently?"),
+                                                    tr("This message will be deleted from the server and cannot be recovered."));
+        m_confirm->setConfirmText(tr("Delete"));
         m_confirm->setDestructive(true);
         m_confirm->onAccepted = [this] { m_controller.deleteSelected(); };
         m_confirm->show();
@@ -357,6 +390,8 @@ private:
            m_flagItem = 0, m_deleteItem = 0;
     std::vector<std::unique_ptr<ComposeWindow>> m_composers;
     std::unique_ptr<AccountDialog> m_accountDialog;
+    std::unique_ptr<SettingsDialog> m_settingsDialog;
+    std::vector<std::string> m_launchArguments;
     std::unique_ptr<ConfirmDialog> m_confirm;
 };
 

@@ -6,6 +6,7 @@
 #include <string>
 
 #include "actions.h"
+#include "tr.h"
 #include "app_controller.h"
 #include "ui/label.h"
 #include "ui/layout.h"
@@ -46,13 +47,13 @@ public:
         std::string who;
         if (showRecipient) {
             const auto to = mailcore::parseAddressList(message.toList);
-            who = to.empty() ? "(sin destinatario)" : "Para: " + to.front().display();
+            who = to.empty() ? tr("(no recipient)") : tr("To: %1", {to.front().display()});
         } else {
             who = message.fromName.empty() ? message.fromEmail : message.fromName;
         }
         m_from->setText(who);
         m_date->setText(formatDate(message.date, false));
-        m_subject->setText(message.subject.empty() ? "(sin asunto)" : message.subject);
+        m_subject->setText(message.subject.empty() ? tr("(no subject)") : message.subject);
         m_flag->setVisible(message.flagged());
 
         const Theme& theme = Theme::current();
@@ -129,7 +130,7 @@ public:
         setMargins({10, 8, 10, 0});
         setSpacing(8);
 
-        m_search = addChild<SearchField>("Buscar");
+        m_search = addChild<SearchField>(tr("Search"));
         m_search->setLayoutHints({.fillWidth = true});
         m_search->onTextChanged = [this] { m_controller.setSearch(m_search->text()); };
 
@@ -146,20 +147,20 @@ public:
             view->onContextMenu = [this](PointF at) { showContextMenu(at); };
         };
 
-        m_empty = addChild<Label>("Sin mensajes");
+        m_empty = addChild<Label>(tr("No messages"));
         m_empty->setColor(Theme::current().disabledText);
         m_empty->setTextAlignment(Label::TextAlignment::Center);
         m_empty->setLayoutHints({.fillWidth = true});
 
         m_menu = std::make_unique<Menu>();
-        m_menu->addItem("Responder", [this] { call(m_actions.reply); });
-        m_menu->addItem("Responder a todos", [this] { call(m_actions.replyAll); });
-        m_menu->addItem("Reenviar", [this] { call(m_actions.forward); });
+        m_menu->addItem(tr("Reply"), [this] { call(m_actions.reply); });
+        m_menu->addItem(tr("Reply All"), [this] { call(m_actions.replyAll); });
+        m_menu->addItem(tr("Forward"), [this] { call(m_actions.forward); });
         m_menu->addSeparator();
-        m_menu->addItem("Marcar como leído / no leído", [this] { call(m_actions.toggleRead); });
-        m_menu->addItem("Destacar / quitar destacado", [this] { call(m_actions.toggleFlagged); });
+        m_menu->addItem(tr("Mark as Read / Unread"), [this] { call(m_actions.toggleRead); });
+        m_menu->addItem(tr("Flag / Unflag"), [this] { call(m_actions.toggleFlagged); });
         m_menu->addSeparator();
-        m_menu->addItem("Eliminar", [this] { call(m_actions.remove); });
+        m_menu->addItem(tr("Delete"), [this] { call(m_actions.remove); });
     }
 
     void update()

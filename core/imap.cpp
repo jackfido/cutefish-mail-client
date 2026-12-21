@@ -6,7 +6,9 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "errors.h"
 #include "hints.h"
+#include "i18n.h"
 #include "log.h"
 #include "mime.h"
 
@@ -211,7 +213,7 @@ bool ImapClient::readResponse(const std::string& tag, Response& response, std::s
     for (;;) {
         std::string line;
         if (!m_socket.readLine(line)) {
-            error = "Se perdio la conexion con el servidor IMAP";
+            error = connectionLostMessage("IMAP");
             return false;
         }
         if (line.rfind(tag + " ", 0) == 0) {
@@ -228,14 +230,14 @@ bool ImapClient::readResponse(const std::string& tag, Response& response, std::s
                 const size_t count = size_t(std::strtoul(line.c_str() + brace + 1, nullptr, 10));
                 std::string literal;
                 if (!m_socket.readExact(count, literal)) {
-                    error = "Se perdio la conexion con el servidor IMAP";
+                    error = connectionLostMessage("IMAP");
                     return false;
                 }
                 u.literals.push_back(std::move(literal));
                 line = line.substr(0, brace) + "\x01";
                 std::string rest;
                 if (!m_socket.readLine(rest)) {
-                    error = "Se perdio la conexion con el servidor IMAP";
+                    error = connectionLostMessage("IMAP");
                     return false;
                 }
                 line += rest;
@@ -254,7 +256,7 @@ bool ImapClient::command(const std::string& text, Response& response, std::strin
     const bool secret = text.rfind("LOGIN ", 0) == 0;
     logLine("imap", "> " + tag + " " + (secret ? std::string("LOGIN ****") : text.substr(0, 120)));
     if (!m_socket.writeAll(tag + " " + text + "\r\n")) {
-        error = "No se pudo enviar el comando IMAP";
+        error = cannotSendMessage("IMAP");
         return false;
     }
     if (!readResponse(tag, response, error)) {
@@ -276,13 +278,15 @@ bool ImapClient::connect(const ImapOptions& options, std::string& error)
     std::string greeting;
     if (!m_socket.readLine(greeting) || greeting.rfind("* ", 0) != 0) {
         if (greeting.rfind("+OK", 0) == 0)
-            error = "Ese puerto es de POP3 (\"" + greeting.substr(0, 60) + "\"), pero este cliente usa IMAP. "
-                    "Cambia el puerto a 993 (SSL/TLS) o 143 (STARTTLS); POP3 usa 995 y 110.";
+            error = tr("That port belongs to POP3 (\"%1\"), but this client is using IMAP. "
+                       "Change the port to 993 (SSL/TLS) or 143 (STARTTLS); POP3 uses 995 and 110.",
+                       {greeting.substr(0, 60)});
         else if (greeting.rfind("220", 0) == 0)
-            error = "Ese puerto es de SMTP (envio), no de IMAP. Para recibir usa 993 (SSL/TLS) o 143 (STARTTLS).";
+            error = tr("That port belongs to SMTP (sending), not IMAP. To receive mail use 993 (SSL/TLS) or 143 (STARTTLS).");
         else
-            error = "Respuesta inesperada del servidor IMAP: \"" + greeting.substr(0, 80)
-                    + "\". Comprueba que el puerto y el tipo de seguridad coinciden (993 = SSL/TLS, 143 = STARTTLS).";
+            error = tr("Unexpected response from the IMAP server: \"%1\". "
+                       "Check that the port and the security type match (993 = SSL/TLS, 143 = STARTTLS).",
+                       {greeting.substr(0, 80)});
         logLine("imap", error);
         m_socket.close();
         return false;
@@ -296,7 +300,7 @@ bool ImapClient::connect(const ImapOptions& options, std::string& error)
 
     if (options.security == Security::StartTls) {
         if (!hasCapability("STARTTLS")) {
-            error = "El servidor no soporta STARTTLS";
+            error = tr("The server does not support STARTTLS");
             m_socket.close();
             return false;
         }
@@ -304,7 +308,7 @@ bool ImapClient::connect(const ImapOptions& options, std::string& error)
         if (!command("STARTTLS", tls, error))
             return false;
         if (!tls.ok) {
-            error = "STARTTLS rechazado: " + tls.status;
+            error = tr("STARTTLS was rejected: %1", {tls.status});
             m_socket.close();
             return false;
         }
@@ -318,7 +322,7 @@ bool ImapClient::connect(const ImapOptions& options, std::string& error)
                 parseCapability(u.line.substr(12));
     }
     if (!m_socket.isEncrypted() && !options.allowPlaintextLogin) {
-        error = "La conexion no esta cifrada; se rechazo enviar la contrasena";
+        error = tr("The connection is not encrypted; refusing to send the password");
         m_socket.close();
         return false;
     }
@@ -331,7 +335,7 @@ bool ImapClient::login(const std::string& user, const std::string& password, std
     if (!command("LOGIN " + quote(user) + " " + quote(password), response, error))
         return false;
     if (!response.ok) {
-        error = "Autenticacion rechazada por el servidor (" + response.status + "). " + authenticationHint(m_host);
+        error = tr("Authentication rejected by the server (%1). %2", {response.status, authenticationHint(m_host)});
         return false;
     }
     for (const Untagged& u : response.untagged)
@@ -359,7 +363,7 @@ bool ImapClient::listFolders(std::vector<ImapFolder>& out, std::string& error)
     if (!command("LIST \"\" \"*\"", response, error))
         return false;
     if (!response.ok) {
-        error = "LIST fallo: " + response.status;
+        error = tr("LIST failed: %1", {response.status});
         return false;
     }
     out.clear();
@@ -428,7 +432,7 @@ bool ImapClient::select(const std::string& folder, SelectInfo& info, std::string
     if (!command("SELECT " + quote(utf7Encode(folder)), response, error))
         return false;
     if (!response.ok) {
-        error = "No se pudo abrir la carpeta: " + response.status;
+        error = tr("Could not open the folder: %1", {response.status});
         return false;
     }
     info = {};
@@ -471,7 +475,7 @@ bool ImapClient::fetchHeaders(uint32_t fromUid, uint32_t toUid, std::vector<Imap
                  response, error))
         return false;
     if (!response.ok) {
-        error = "FETCH fallo: " + response.status;
+        error = tr("FETCH failed: %1", {response.status});
         return false;
     }
     for (const Untagged& u : response.untagged) {
@@ -497,7 +501,7 @@ bool ImapClient::fetchLatestHeaders(uint32_t count, uint32_t exists, std::vector
                  response, error))
         return false;
     if (!response.ok) {
-        error = "FETCH fallo: " + response.status;
+        error = tr("FETCH failed: %1", {response.status});
         return false;
     }
     for (const Untagged& u : response.untagged) {
@@ -519,7 +523,7 @@ bool ImapClient::fetchFlags(uint32_t fromUid, uint32_t toUid, std::vector<std::p
                  response, error))
         return false;
     if (!response.ok) {
-        error = "FETCH fallo: " + response.status;
+        error = tr("FETCH failed: %1", {response.status});
         return false;
     }
     for (const Untagged& u : response.untagged) {
@@ -536,7 +540,7 @@ bool ImapClient::fetchRaw(uint32_t uid, std::string& raw, std::string& error)
     if (!command("UID FETCH " + std::to_string(uid) + " (BODY.PEEK[])", response, error))
         return false;
     if (!response.ok) {
-        error = "FETCH fallo: " + response.status;
+        error = tr("FETCH failed: %1", {response.status});
         return false;
     }
     for (const Untagged& u : response.untagged) {
@@ -545,7 +549,7 @@ bool ImapClient::fetchRaw(uint32_t uid, std::string& raw, std::string& error)
             return true;
         }
     }
-    error = "El servidor no devolvio el mensaje";
+    error = tr("The server did not return the message");
     return false;
 }
 
@@ -562,7 +566,7 @@ bool ImapClient::setFlag(uint32_t uid, MessageFlag flag, bool on, std::string& e
                  response, error))
         return false;
     if (!response.ok)
-        error = "STORE fallo: " + response.status;
+        error = tr("STORE failed: %1", {response.status});
     return response.ok;
 }
 
@@ -575,7 +579,7 @@ bool ImapClient::deleteMessage(uint32_t uid, std::string& error)
     if (!command(cmd, response, error))
         return false;
     if (!response.ok)
-        error = "EXPUNGE fallo: " + response.status;
+        error = tr("EXPUNGE failed: %1", {response.status});
     return response.ok;
 }
 
@@ -586,13 +590,13 @@ bool ImapClient::moveMessage(uint32_t uid, const std::string& destination, std::
         if (!command("UID MOVE " + std::to_string(uid) + " " + quote(utf7Encode(destination)), response, error))
             return false;
         if (!response.ok)
-            error = "MOVE fallo: " + response.status;
+            error = tr("MOVE failed: %1", {response.status});
         return response.ok;
     }
     if (!command("UID COPY " + std::to_string(uid) + " " + quote(utf7Encode(destination)), response, error))
         return false;
     if (!response.ok) {
-        error = "COPY fallo: " + response.status;
+        error = tr("COPY failed: %1", {response.status});
         return false;
     }
     return deleteMessage(uid, error);
@@ -611,23 +615,23 @@ bool ImapClient::append(const std::string& folder, const std::string& rawMessage
     const std::string head = tag + " APPEND " + quote(utf7Encode(folder)) + " (" + flagText + ") {"
                              + std::to_string(rawMessage.size()) + "}\r\n";
     if (!m_socket.writeAll(head)) {
-        error = "No se pudo enviar APPEND";
+        error = tr("Could not send the APPEND command");
         return false;
     }
     std::string line;
     if (!m_socket.readLine(line) || line.rfind("+", 0) != 0) {
-        error = "El servidor rechazo APPEND: " + line;
+        error = tr("The server rejected APPEND: %1", {line});
         return false;
     }
     if (!m_socket.writeAll(rawMessage) || !m_socket.writeAll("\r\n")) {
-        error = "No se pudo enviar el mensaje";
+        error = tr("Could not send the message");
         return false;
     }
     Response response;
     if (!readResponse(tag, response, error))
         return false;
     if (!response.ok)
-        error = "APPEND fallo: " + response.status;
+        error = tr("APPEND failed: %1", {response.status});
     return response.ok;
 }
 

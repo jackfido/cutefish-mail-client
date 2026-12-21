@@ -7,6 +7,8 @@
 #include <vector>
 #include <fstream>
 
+#include "errors.h"
+#include "i18n.h"
 #include "log.h"
 #include "pop3.h"
 
@@ -14,11 +16,7 @@ namespace mailcore {
 
 namespace {
 
-bool connectionLost(const std::string& error)
-{
-    return error.find("Se perdio la conexion") != std::string::npos
-           || error.find("No se pudo enviar") != std::string::npos;
-}
+bool connectionLost(const std::string& error) { return isConnectionLoss(error); }
 
 ImapOptions imapOptions(const Account& a)
 {
@@ -138,7 +136,7 @@ bool MailService::connectSession(const Account& account, ImapClient& client, std
 {
     const std::optional<std::string> password = m_secrets.lookup(account.id);
     if (!password) {
-        error = "No hay contrasena guardada para " + account.email;
+        error = tr("No password is saved for %1", {account.email});
         return false;
     }
     client.logout();
@@ -156,7 +154,7 @@ bool MailService::withSession(const std::string& accountId, std::string& error,
 {
     const std::optional<Account> account = m_accounts.find(accountId);
     if (!account) {
-        error = "La cuenta ya no existe";
+        error = tr("The account no longer exists");
         return false;
     }
     const Account copy = *account;
@@ -189,7 +187,7 @@ bool MailService::popSync(const Account& account, std::string& error)
 {
     const std::optional<std::string> password = m_secrets.lookup(account.id);
     if (!password) {
-        error = "No hay contrasena guardada para " + account.email;
+        error = tr("No password is saved for %1", {account.email});
         return false;
     }
     Pop3Client client;
@@ -208,8 +206,8 @@ bool MailService::popSync(const Account& account, std::string& error)
     }
     // Sin UIDL no hay forma de saber que ya se descargo: solo es seguro si se borra del servidor.
     if (!client.supportsUidl() && account.leaveOnServer) {
-        error = "El servidor POP3 no soporta UIDL, asi que no puede dejar copia en el servidor sin descargar "
-                "duplicados. Desactiva \"Dejar una copia en el servidor\" o usa IMAP.";
+        error = tr("The POP3 server does not support UIDL, so it cannot keep a copy on the server without downloading "
+                   "duplicates. Turn off \"Leave a copy of messages on the server\" or use IMAP.");
         std::string ignored;
         client.quit(ignored);
         return false;
@@ -223,19 +221,19 @@ bool MailService::popSync(const Account& account, std::string& error)
     std::sort(fresh.begin(), fresh.end(), [](const Pop3Entry* a, const Pop3Entry* b) { return a->number > b->number; });
     if (fresh.size() > kPopBatch)
         fresh.resize(kPopBatch); // lo demas llega en las siguientes sincronizaciones
-    logLine("pop3", std::to_string(entries.size()) + " mensajes en el servidor, " + std::to_string(fresh.size())
-                        + " nuevos");
+    logLine("pop3", std::to_string(entries.size()) + " messages on the server, " + std::to_string(fresh.size())
+                        + " new");
 
     const int64_t now = int64_t(std::time(nullptr));
     bool failedAny = false;
     for (const Pop3Entry* e : fresh) {
         std::string raw, retrieveError;
         if (!client.retrieve(e->number, raw, retrieveError)) {
-            if (retrieveError.find("Se perdio la conexion") != std::string::npos) {
+            if (isConnectionLoss(retrieveError)) {
                 error = retrieveError;
                 return false;
             }
-            logLine("pop3", "mensaje " + std::to_string(e->number) + " omitido: " + retrieveError);
+            logLine("pop3", "message " + std::to_string(e->number) + " skipped: " + retrieveError);
             failedAny = true;
             continue;
         }
@@ -252,7 +250,7 @@ bool MailService::popSync(const Account& account, std::string& error)
     if (!client.quit(quitError) && !account.leaveOnServer)
         logLine("pop3", quitError);
     if (failedAny)
-        error = "Algunos mensajes no se pudieron descargar (revisa el registro).";
+        error = tr("Some messages could not be downloaded (check the log).");
     return true;
 }
 
@@ -366,14 +364,14 @@ void MailService::fetchBody(int64_t messageId, Done done)
     enqueue([this, messageId, done = std::move(done)] {
         MessageRow row;
         if (!m_db.message(messageId, row)) {
-            finish(done, false, "El mensaje ya no existe");
+            finish(done, false, tr("The message no longer exists"));
             return;
         }
         std::string error;
         if (isPop(row.account)) {
             std::string raw;
             if (!m_db.rawMessage(messageId, raw)) {
-                finish(done, false, "El mensaje no esta guardado localmente");
+                finish(done, false, tr("The message is not stored locally"));
                 return;
             }
             m_db.storeBody(messageId, parseMessage(raw));
@@ -399,7 +397,7 @@ void MailService::setFlag(int64_t messageId, MessageFlag flag, bool on, Done don
     enqueue([this, messageId, flag, on, done = std::move(done)] {
         MessageRow row;
         if (!m_db.message(messageId, row)) {
-            finish(done, false, "El mensaje ya no existe");
+            finish(done, false, tr("The message no longer exists"));
             return;
         }
         std::string error;
@@ -426,7 +424,7 @@ void MailService::deleteMessage(int64_t messageId, Done done)
     enqueue([this, messageId, done = std::move(done)] {
         MessageRow row;
         if (!m_db.message(messageId, row)) {
-            finish(done, false, "El mensaje ya no existe");
+            finish(done, false, tr("The message no longer exists"));
             return;
         }
         const std::string trash = folderForRole(row.account, FolderRole::Trash);
@@ -458,13 +456,13 @@ void MailService::send(const std::string& accountId, OutgoingMessage message, Do
     enqueue([this, accountId, message = std::move(message), done = std::move(done)]() mutable {
         const std::optional<Account> found = m_accounts.find(accountId);
         if (!found) {
-            finish(done, false, "La cuenta ya no existe");
+            finish(done, false, tr("The account no longer exists"));
             return;
         }
         const Account account = *found;
         const std::optional<std::string> password = m_secrets.lookup(account.id);
         if (!password) {
-            finish(done, false, "No hay contrasena guardada para " + account.email);
+            finish(done, false, tr("No password is saved for %1", {account.email}));
             return;
         }
         message.from = {account.displayName, account.email};
@@ -493,7 +491,7 @@ void MailService::send(const std::string& accountId, OutgoingMessage message, Do
                 return client.append(sent, raw, FlagSeen, err);
             });
             if (!ok)
-                warning = "El mensaje se envio, pero no se pudo guardar en Enviados: " + appendError;
+                warning = tr("The message was sent, but it could not be saved to Sent: %1", {appendError});
         }
         finish(done, true, warning);
     });
@@ -504,20 +502,20 @@ void MailService::saveAttachment(int64_t messageId, int index, const std::string
     enqueue([this, messageId, index, path, done = std::move(done)] {
         MessageRow row;
         if (!m_db.message(messageId, row)) {
-            finish(done, false, "El mensaje ya no existe");
+            finish(done, false, tr("The message no longer exists"));
             return;
         }
         std::string error;
         auto writeAttachment = [&](const std::string& raw, std::string& err) {
             const ParsedMessage parsed = parseMessage(raw);
             if (index < 0 || size_t(index) >= parsed.attachments.size()) {
-                err = "Adjunto no encontrado";
+                err = tr("Attachment not found");
                 return false;
             }
             std::ofstream out(path, std::ios::binary | std::ios::trunc);
             out << parsed.attachments[size_t(index)].data;
             if (!out) {
-                err = "No se pudo escribir " + path;
+                err = tr("Could not write %1", {path});
                 return false;
             }
             return true;
@@ -525,7 +523,7 @@ void MailService::saveAttachment(int64_t messageId, int index, const std::string
         if (isPop(row.account)) {
             std::string raw;
             const bool ok = m_db.rawMessage(messageId, raw) && writeAttachment(raw, error);
-            finish(done, ok, ok ? std::string() : (error.empty() ? "El mensaje no esta guardado localmente" : error));
+            finish(done, ok, ok ? std::string() : (error.empty() ? tr("The message is not stored locally") : error));
             return;
         }
         const bool ok = withSession(row.account, error, [&](ImapClient& client, const Account&, std::string& err) {
@@ -535,13 +533,13 @@ void MailService::saveAttachment(int64_t messageId, int index, const std::string
                 return false;
             const ParsedMessage parsed = parseMessage(raw);
             if (index < 0 || size_t(index) >= parsed.attachments.size()) {
-                err = "Adjunto no encontrado";
+                err = tr("Attachment not found");
                 return false;
             }
             std::ofstream out(path, std::ios::binary | std::ios::trunc);
             out << parsed.attachments[size_t(index)].data;
             if (!out) {
-                err = "No se pudo escribir " + path;
+                err = tr("Could not write %1", {path});
                 return false;
             }
             return true;
