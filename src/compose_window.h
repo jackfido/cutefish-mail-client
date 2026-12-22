@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "app_controller.h"
+#include "icon_button.h"
 #include "tr.h"
 #include "form_helpers.h"
 #include "ui/application.h"
@@ -89,10 +90,10 @@ public:
         bar->setMargins({16, 8, 16, 12});
         bar->setSpacing(8);
         bar->setLayoutHints({.fillWidth = true});
-        m_attach = bar->addChild<Button>(tr("Attach…"));
+        m_attach = bar->addChild<IconButton>("mail-attach", tr("Attach…"));
         m_attach->onClicked = [this] { chooseFiles(); };
         bar->addStretch();
-        m_send = bar->addChild<Button>(tr("Send"));
+        m_send = bar->addChild<IconButton>("mail-send", tr("Send"));
         m_send->onClicked = [this] { send(); };
 
         m_initialBody = m_body->text();
@@ -225,7 +226,7 @@ private:
             m_attachRow->takeChild(chip);
         m_chips.clear();
         for (size_t i = 0; i < m_attachments.size(); ++i) {
-            auto* chip = m_attachRow->addChild<Button>(m_attachments[i].filename + "  ✕");
+            auto* chip = m_attachRow->addChild<IconButton>("mail-attach", m_attachments[i].filename + "  ✕", 14);
             chip->onClicked = [this, i] {
                 if (i < m_attachments.size() && !m_sending) {
                     m_attachments.erase(m_attachments.begin() + long(i));
@@ -249,8 +250,8 @@ private:
     Row* m_attachRow;
     TextArea* m_body;
     Label* m_status;
-    Button* m_attach;
-    Button* m_send;
+    IconButton* m_attach;
+    IconButton* m_send;
     std::string m_initialBody;
     std::vector<mailcore::Attachment> m_attachments;
     std::vector<View*> m_chips;

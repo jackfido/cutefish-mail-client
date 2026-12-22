@@ -10,6 +10,7 @@
 #include <string>
 
 #include "app_controller.h"
+#include "icon_button.h"
 #include "tr.h"
 #include "core/log.h"
 #include "form_helpers.h"
@@ -17,6 +18,7 @@
 #include "ui/check_box.h"
 #include "ui/combo_box.h"
 #include "ui/dialog_window.h"
+#include "ui/scroll_view.h"
 #include "ui/text_area.h"
 
 namespace mail {
@@ -32,13 +34,19 @@ public:
         : m_controller(controller)
         , m_existing(std::move(existing))
     {
-        setMargins({20, 8, 20, 16});
-        setSpacing(8);
+        // Estructura tipo "sheet" de macOS: los campos se desplazan; el estado y los botones quedan fijos abajo.
+        setMargins({0, 0, 0, 0});
+        setSpacing(0);
+        auto* scroll = addChild<ScrollView>();
+        scroll->setLayoutHints({.fillWidth = true, .fillHeight = true});
+        m_fields = scroll->setContent<Column>();
+        m_fields->setMargins({20, 8, 20, 12});
+        m_fields->setSpacing(8);
 
-        m_name = addTextField(this, tr("Name"));
-        m_email = addTextField(this, tr("Email"));
-        m_password = addTextField(this, tr("Password"), 120, true);
-        m_hint = addChild<Label>();
+        m_name = addTextField(m_fields, tr("Name"));
+        m_email = addTextField(m_fields, tr("Email"));
+        m_password = addTextField(m_fields, tr("Password"), 120, true);
+        m_hint = m_fields->addChild<Label>();
         m_hint->setFontSize(12);
         m_hint->setWrap(true);
         m_hint->setColor(Theme::current().disabledText);
@@ -46,54 +54,59 @@ public:
         m_hint->setVisible(false);
 
         addSection(tr("Incoming Server"));
-        auto* protocolRow = addFormRow(this, tr("Protocol"));
+        auto* protocolRow = addFormRow(m_fields, tr("Protocol"));
         m_protocol = protocolRow->addChild<ComboBox>(std::vector<std::string>{"IMAP", "POP3"});
         m_protocol->setLayoutHints({.fillWidth = true});
         m_protocol->onActivated = [this](int) { protocolChanged(); };
-        m_imapHost = addTextField(this, tr("Server"));
-        auto* imapRow = addFormRow(this, tr("Port / security"));
+        m_imapHost = addTextField(m_fields, tr("Server"));
+        auto* imapRow = addFormRow(m_fields, tr("Port / security"));
         m_imapPort = imapRow->addChild<TextField>();
         m_imapPort->setLayoutHints({.preferredWidth = 80});
         m_imapSecurity = imapRow->addChild<ComboBox>(securityItems());
         m_imapSecurity->setLayoutHints({.fillWidth = true});
 
         addSection(tr("Outgoing Server (SMTP)"));
-        m_smtpHost = addTextField(this, tr("Server"));
-        auto* smtpRow = addFormRow(this, tr("Port / security"));
+        m_smtpHost = addTextField(m_fields, tr("Server"));
+        auto* smtpRow = addFormRow(m_fields, tr("Port / security"));
         m_smtpPort = smtpRow->addChild<TextField>();
         m_smtpPort->setLayoutHints({.preferredWidth = 80});
         m_smtpSecurity = smtpRow->addChild<ComboBox>(securityItems());
         m_smtpSecurity->setLayoutHints({.fillWidth = true});
 
         addSection(tr("Advanced"));
-        m_username = addTextField(this, tr("Username"));
+        m_username = addTextField(m_fields, tr("Username"));
         m_username->setPlaceholder(tr("(same as email)"));
-        auto* sigRow = addFormRow(this, tr("Signature"));
+        auto* sigRow = addFormRow(m_fields, tr("Signature"));
         m_signature = sigRow->addChild<TextArea>();
         m_signature->setLayoutHints({.fillWidth = true, .preferredHeight = 64});
-        m_leave = addChild<CheckBox>(tr("Leave a copy of messages on the server (POP3)"));
+        m_leave = m_fields->addChild<CheckBox>(tr("Leave a copy of messages on the server (POP3)"));
         m_leave->setChecked(true);
         m_leave->setVisible(false);
-        m_fileSecret = addChild<CheckBox>(tr("Save the password in a local file, unencrypted (user permissions only)"));
+        m_fileSecret = m_fields->addChild<CheckBox>(tr("Save the password in a local file, unencrypted (user permissions only)"));
         m_fileSecret->setVisible(false); // solo aparece si el llavero del sistema falla
-        m_insecure = addChild<CheckBox>(tr("Accept unverified certificates (self-hosted servers)"));
-        m_plain = addChild<CheckBox>(tr("Allow unencrypted password (local testing only)"));
+        m_insecure = m_fields->addChild<CheckBox>(tr("Accept unverified certificates (self-hosted servers)"));
+        m_plain = m_fields->addChild<CheckBox>(tr("Allow unencrypted password (local testing only)"));
 
-        m_status = addChild<Label>();
+        auto* footer = addChild<Column>();
+        footer->setMargins({20, 10, 20, 16});
+        footer->setSpacing(8);
+        footer->setLayoutHints({.fillWidth = true});
+
+        m_status = footer->addChild<Label>();
         m_status->setWrap(true);
         m_status->setFontSize(12);
         m_status->setLayoutHints({.fillWidth = true});
         m_status->setVisible(false);
 
-        auto* buttons = addChild<Row>();
+        auto* buttons = footer->addChild<Row>();
         buttons->setSpacing(8);
         buttons->setLayoutHints({.fillWidth = true});
         if (m_existing) {
-            m_remove = buttons->addChild<Button>(tr("Delete Account"));
+            m_remove = buttons->addChild<IconButton>("mail-trash", tr("Delete Account"));
             m_remove->onClicked = [this] { confirmRemove(); };
         }
         buttons->addStretch();
-        m_test = buttons->addChild<Button>(tr("Test Connection"));
+        m_test = buttons->addChild<IconButton>("mail-plug", tr("Test Connection"));
         m_test->onClicked = [this] { test(); };
         auto* cancel = buttons->addChild<Button>(tr("Cancel"));
         cancel->onClicked = [this] { finish(); };
@@ -156,7 +169,7 @@ private:
 
     void addSection(const std::string& title)
     {
-        auto* label = addChild<Label>(title);
+        auto* label = m_fields->addChild<Label>(title);
         label->setWeight(600);
         label->setLayoutHints({.fillWidth = true, .margins = {0, 8, 0, 0}});
     }
@@ -363,8 +376,10 @@ private:
     TextArea* m_signature;
     CheckBox *m_insecure, *m_plain, *m_fileSecret, *m_leave;
     ComboBox* m_protocol;
+    Column* m_fields;
     Label *m_hint, *m_status;
-    Button *m_test, *m_save, *m_remove = nullptr;
+    IconButton *m_test, *m_remove = nullptr;
+    Button* m_save;
     std::unique_ptr<ConfirmDialog> m_confirm;
     bool m_hostsTouched = false;
 };
@@ -376,7 +391,7 @@ public:
                   std::function<void()> onClosed = {})
         : m_dialog(parent, existing ? tr("Edit Account") : tr("Add Account"), 520)
     {
-        m_dialog.setHeight(existing ? 700 : 690);
+        m_dialog.setHeight(600); // cabe en pantallas de 720 px; lo que sobra se desplaza
         auto* form = m_dialog.setContent<AccountForm>(controller, std::move(existing));
         form->onDone = [this] { m_dialog.close(); };
         m_dialog.onClosed = std::move(onClosed);

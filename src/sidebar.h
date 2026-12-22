@@ -3,12 +3,14 @@
 
 #include <memory>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "app_controller.h"
 #include "tr.h"
 #include "ui/combo_box.h"
+#include "ui/icon.h"
 #include "ui/label.h"
 #include "ui/layout.h"
 #include "ui/list_view.h"
@@ -19,6 +21,20 @@
 namespace mail {
 
 using namespace cutefish::ui;
+
+inline const char* folderIcon(const mailcore::FolderRow& f)
+{
+    using mailcore::FolderRole;
+    switch (f.role) {
+    case FolderRole::Inbox: return "mail-inbox";
+    case FolderRole::Sent: return "mail-send";
+    case FolderRole::Drafts: return "mail-drafts";
+    case FolderRole::Trash: return "mail-trash";
+    case FolderRole::Junk: return "mail-junk";
+    case FolderRole::Archive: return "mail-archive";
+    default: return "mail-folder";
+    }
+}
 
 inline std::string folderTitle(const mailcore::FolderRow& f)
 {
@@ -40,7 +56,8 @@ public:
     std::function<void()> onClicked;
 
     FolderRowView()
-        : m_name(addChild<Label>())
+        : m_icon(addChild<Icon>("mail-folder", 16))
+        , m_name(addChild<Label>())
         , m_count(addChild<Label>())
     {
         m_name->setVerticallyCentered(true);
@@ -52,11 +69,13 @@ public:
     void bind(const mailcore::FolderRow& folder, bool selected)
     {
         m_selected = selected;
+        m_icon->setIconName(folderIcon(folder));
         m_name->setText(folderTitle(folder));
         m_count->setText(folder.unread > 0 ? std::to_string(folder.unread) : std::string());
         const Theme& theme = Theme::current();
         const Color main = selected ? theme.highlightedText : theme.text;
         m_name->setColor(main);
+        m_icon->setColor(selected ? std::optional<Color>(theme.highlightedText) : std::nullopt);
         m_count->setColor(selected ? theme.highlightedText : theme.disabledText);
         m_name->setWeight(folder.unread > 0 ? 600 : 400);
         requestPaint();
@@ -68,7 +87,8 @@ protected:
     void layout() override
     {
         const double w = geometry().width;
-        m_name->setGeometry({18, 0, w - 18 - 56, geometry().height});
+        m_icon->setGeometry({18, (geometry().height - 16) / 2, 16, 16});
+        m_name->setGeometry({42, 0, w - 42 - 56, geometry().height});
         m_count->setGeometry({w - 56, 0, 44, geometry().height});
     }
 
@@ -90,6 +110,7 @@ protected:
     }
 
 private:
+    Icon* m_icon;
     Label* m_name;
     Label* m_count;
     bool m_selected = false;

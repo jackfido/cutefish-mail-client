@@ -54,6 +54,10 @@ if(Python3_FOUND)
     add_test(NAME translations
              COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_translations.py
              WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # todo icono "mail-..." usado en el codigo debe existir en src/glyphs.cpp
+    add_test(NAME glyphs
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_glyphs.py
+             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
 
 # --- pruebas -------------------------------------------------------------------
@@ -88,6 +92,7 @@ if(CUTEFISH_MAIL_BUILD_APP)
     add_executable(cutefish-mail
         src/main.cpp
         src/app_controller.cpp
+        src/glyphs.cpp
     )
     target_include_directories(cutefish-mail PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(cutefish-mail PRIVATE mailcore Cutefish::Toolkit)

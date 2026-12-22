@@ -8,6 +8,7 @@
 #include "actions.h"
 #include "tr.h"
 #include "app_controller.h"
+#include "ui/icon.h"
 #include "ui/label.h"
 #include "ui/layout.h"
 #include "ui/list_view.h"
@@ -31,12 +32,11 @@ public:
         : m_from(addChild<Label>())
         , m_date(addChild<Label>())
         , m_subject(addChild<Label>())
-        , m_flag(addChild<Label>("★"))
+        , m_flag(addChild<Icon>("mail-flag-fill", 14))
+        , m_clip(addChild<Icon>("mail-attach", 14))
     {
         m_date->setTextAlignment(Label::TextAlignment::Right);
         m_date->setFontSize(12);
-        m_flag->setTextAlignment(Label::TextAlignment::Right);
-        m_flag->setFontSize(12);
     }
 
     void bind(const mailcore::MessageRow& message, bool selected, bool showRecipient)
@@ -55,6 +55,7 @@ public:
         m_date->setText(formatDate(message.date, false));
         m_subject->setText(message.subject.empty() ? tr("(no subject)") : message.subject);
         m_flag->setVisible(message.flagged());
+        m_clip->setVisible(message.hasAttachments);
 
         const Theme& theme = Theme::current();
         const Color main = selected ? theme.highlightedText : theme.text;
@@ -64,7 +65,8 @@ public:
         m_subject->setColor(dim);
         m_subject->setWeight(m_unread ? 600 : 400);
         m_date->setColor(dim);
-        m_flag->setColor(selected ? theme.highlightedText : theme.highlight);
+        m_flag->setColor(selected ? theme.highlightedText : Color::rgb(0xFF9500)); // naranja, como en macOS
+        m_clip->setColor(dim);
         requestPaint();
     }
 
@@ -76,8 +78,9 @@ protected:
         const double w = geometry().width;
         m_from->setGeometry({22, 10, w - 22 - 70, 20});
         m_date->setGeometry({w - 62, 10, 50, 20});
-        m_subject->setGeometry({22, 32, w - 22 - 34, 20});
-        m_flag->setGeometry({w - 34, 32, 22, 20});
+        m_subject->setGeometry({22, 32, w - 22 - 58, 20});
+        m_clip->setGeometry({w - 54, 35, 14, 14});
+        m_flag->setGeometry({w - 34, 35, 14, 14});
     }
 
     void paint(Painter& painter) override
@@ -115,7 +118,8 @@ private:
     Label* m_from;
     Label* m_date;
     Label* m_subject;
-    Label* m_flag;
+    Icon* m_flag;
+    Icon* m_clip;
     bool m_selected = false;
     bool m_unread = false;
 };

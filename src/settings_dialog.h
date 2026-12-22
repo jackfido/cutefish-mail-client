@@ -13,6 +13,7 @@
 #include "ui/button.h"
 #include "ui/combo_box.h"
 #include "ui/dialog_window.h"
+#include "ui/icon.h"
 
 namespace mail {
 
@@ -39,6 +40,7 @@ public:
                 current = int(i);
         }
         auto* row = addFormRow(this, tr("Language"), 100);
+        row->addChild<Icon>("mail-globe", 16);
         m_language = row->addChild<ComboBox>(names);
         m_language->setCurrentIndex(current);
         m_language->setLayoutHints({.fillWidth = true});

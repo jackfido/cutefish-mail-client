@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "actions.h"
+#include "icon_button.h"
 #include "tr.h"
 #include "app_controller.h"
 #include "base/paths.h"
@@ -78,17 +79,18 @@ public:
         m_toolbar = addChild<Row>();
         m_toolbar->setSpacing(8);
         m_toolbar->setLayoutHints({.fillWidth = true});
-        m_reply = addButton(tr("Reply"), [this] { call(m_actions.reply); });
-        m_replyAll = addButton(tr("Reply All"), [this] { call(m_actions.replyAll); });
-        m_forward = addButton(tr("Forward"), [this] { call(m_actions.forward); });
-        m_flag = addButton(tr("Flag"), [this] { call(m_actions.toggleFlagged); });
-        m_delete = addButton(tr("Delete"), [this] { call(m_actions.remove); });
+        m_reply = addButton("mail-reply", tr("Reply"), [this] { call(m_actions.reply); });
+        m_replyAll = addButton("mail-reply-all", tr("Reply All"), [this] { call(m_actions.replyAll); });
+        m_forward = addButton("mail-forward", tr("Forward"), [this] { call(m_actions.forward); });
+        m_flag = addButton("mail-flag", tr("Flag"), [this] { call(m_actions.toggleFlagged); }, true);
+        m_read = addButton("mail-envelope", tr("Mark as Unread"), [this] { call(m_actions.toggleRead); }, true);
+        m_delete = addButton("mail-trash", tr("Delete"), [this] { call(m_actions.remove); }, true);
 
         m_attachments = addChild<Row>();
         m_attachments->setSpacing(8);
         m_attachments->setLayoutHints({.fillWidth = true});
         for (int i = 0; i < kMaxAttachmentButtons; ++i) {
-            auto* button = m_attachments->addChild<Button>();
+            auto* button = m_attachments->addChild<IconButton>("mail-download");
             button->onClicked = [this, i] { chooseSaveLocation(i); };
             button->setVisible(false);
             m_attachmentButtons.push_back(button);
@@ -101,14 +103,14 @@ public:
         m_remoteLabel->setFontSize(12);
         m_remoteLabel->setColor(Theme::current().disabledText);
         m_remoteLabel->setVerticallyCentered(true);
-        m_loadRemote = m_viewBar->addChild<Button>(tr("Load Images"));
+        m_loadRemote = m_viewBar->addChild<IconButton>("mail-image", tr("Load Images"));
         m_loadRemote->onClicked = [this] {
             if (const auto row = m_controller.selected())
                 m_remoteAllowedFor = row->id;
             update();
         };
         m_viewBar->addStretch();
-        m_toggle = m_viewBar->addChild<Button>(tr("View as Text"));
+        m_toggle = m_viewBar->addChild<IconButton>("mail-text", tr("View as Text"));
         m_toggle->onClicked = [this] {
             m_forceText = !m_forceText;
             update();
@@ -160,8 +162,12 @@ public:
             to += "   " + tr("Cc: %1", {row->ccList});
         m_to->setText(to);
         m_date->setText(formatDate(row->date, true));
-        m_flag->setText(row->flagged() ? tr("Unflag") : tr("Flag"));
-        m_delete->setText(m_controller.inTrash() ? tr("Delete Permanently") : tr("Delete"));
+        m_flag->setToolTip(row->flagged() ? tr("Unflag") : tr("Flag"));
+        m_flag->setIcon(row->flagged() ? "mail-flag-fill" : "mail-flag"); // el icono refleja el estado
+        // el icono muestra la accion disponible: sobre abierto = marcar como leido
+        m_read->setToolTip(row->unread() ? tr("Mark as Read") : tr("Mark as Unread"));
+        m_read->setIcon(row->unread() ? "mail-envelope-open" : "mail-envelope");
+        m_delete->setToolTip(m_controller.inTrash() ? tr("Delete Permanently") : tr("Delete"));
 
         mailcore::StoredBody body;
         if (m_controller.selectedBody(body)) {
@@ -205,6 +211,7 @@ private:
             m_remoteLabel->setVisible(doc.hasRemoteContent && !allowRemote);
             m_loadRemote->setVisible(doc.hasRemoteContent && !allowRemote);
             m_toggle->setText(tr("View as Text"));
+            m_toggle->setIcon("mail-text");
             m_toggle->setVisible(true);
             m_viewBar->setVisible(true);
             return;
@@ -221,13 +228,18 @@ private:
         m_remoteLabel->setVisible(false);
         m_loadRemote->setVisible(false);
         m_toggle->setText(tr("View as HTML"));
+        m_toggle->setIcon("mail-code");
         m_toggle->setVisible(htmlAvailable);
         m_viewBar->setVisible(htmlAvailable);
     }
 
-    Button* addButton(const std::string& text, std::function<void()> action)
+    // iconOnly: solo icono, con el texto como tooltip (como la barra de Mail de macOS).
+    IconButton* addButton(const std::string& icon, const std::string& text, std::function<void()> action,
+                          bool iconOnly = false)
     {
-        auto* button = m_toolbar->addChild<Button>(text);
+        auto* button = m_toolbar->addChild<IconButton>(icon, iconOnly ? std::string() : text);
+        if (iconOnly)
+            button->setToolTip(text);
         button->onClicked = std::move(action);
         return button;
     }
@@ -241,7 +253,7 @@ private:
     void hideAttachments()
     {
         m_attachmentInfo.clear();
-        for (Button* b : m_attachmentButtons)
+        for (IconButton* b : m_attachmentButtons)
             b->setVisible(false);
         m_attachments->setVisible(false);
     }
@@ -251,7 +263,7 @@ private:
         m_attachmentInfo = list;
         m_attachments->setVisible(!list.empty());
         for (size_t i = 0; i < m_attachmentButtons.size(); ++i) {
-            Button* b = m_attachmentButtons[i];
+            IconButton* b = m_attachmentButtons[i];
             if (i < list.size()) {
                 b->setText(tr("Save %1 (%2)", {list[i].filename, humanSize(list[i].size)}));
                 b->setVisible(true);
@@ -285,19 +297,20 @@ private:
     Label* m_to;
     Label* m_date;
     Row* m_toolbar;
-    Button* m_reply;
-    Button* m_replyAll;
-    Button* m_forward;
-    Button* m_flag;
-    Button* m_delete;
+    IconButton* m_reply;
+    IconButton* m_replyAll;
+    IconButton* m_forward;
+    IconButton* m_flag;
+    IconButton* m_read;
+    IconButton* m_delete;
     Row* m_attachments;
-    std::vector<Button*> m_attachmentButtons;
+    std::vector<IconButton*> m_attachmentButtons;
     std::vector<mailcore::AttachmentInfo> m_attachmentInfo;
     TextArea* m_body;
     Row* m_viewBar;
     Label* m_remoteLabel;
-    Button* m_loadRemote;
-    Button* m_toggle;
+    IconButton* m_loadRemote;
+    IconButton* m_toggle;
     bool m_forceText = false;
     int64_t m_remoteAllowedFor = 0; // el permiso de imagenes remotas es por mensaje
     int64_t m_loadedKey = -1;

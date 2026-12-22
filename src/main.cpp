@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "app_controller.h"
+#include "glyphs.h"
 #include "core/i18n.h"
 #include "core/log.h"
 #include "mail_app.h"
@@ -34,6 +35,8 @@ int main(int argc, char** argv)
         else if (argument == "--debug")
             mailcore::setDebug(true); // protocolo y TLS por stderr (sin contrasenas)
     }
+
+    mail::registerGlyphs(); // iconos propios de la interfaz
 
     mail::AppController controller(application.loop());
     std::string error;

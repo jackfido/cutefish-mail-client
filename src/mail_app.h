@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "account_dialog.h"
+#include "icon_button.h"
 #include "core/relaunch.h"
 #include "settings_dialog.h"
 #include "tr.h"
@@ -59,9 +60,9 @@ public:
         toolbar->setMargins({12, 6, 12, 6});
         toolbar->setSpacing(8);
         toolbar->setLayoutHints({.fillWidth = true});
-        auto* compose = toolbar->addChild<Button>(tr("New Message"));
+        auto* compose = toolbar->addChild<IconButton>("mail-compose", tr("New Message"));
         compose->onClicked = [&actions] { if (actions.newMessage) actions.newMessage(); };
-        auto* refresh = toolbar->addChild<Button>(tr("Refresh"));
+        auto* refresh = toolbar->addChild<IconButton>("mail-refresh", tr("Refresh"));
         refresh->onClicked = [&actions] { if (actions.refresh) actions.refresh(); };
         toolbar->addStretch();
         m_busy = toolbar->addChild<Label>();
@@ -110,7 +111,7 @@ public:
         buildActions();
 
         m_window.setTitle(tr("Mail"));
-        m_window.setMinimumSize({880, 500});
+        m_window.setMinimumSize({1040, 560}); // la barra del lector necesita ~430 px
         m_window.resize({1180, 740});
         auto view = std::make_unique<MailView>(m_controller, m_actions);
         m_view = view.get();
