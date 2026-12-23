@@ -38,6 +38,14 @@ struct Account
 // Rellena servidores conocidos a partir del dominio del correo.
 std::optional<Account> accountPreset(const std::string& email);
 
+// Gmail guarda por si mismo una copia en "Enviados" de todo lo que sale por su SMTP: si el cliente
+// ademas la subiera por IMAP, cada mensaje enviado quedaria duplicado.
+bool serverKeepsSentCopy(const Account& account);
+
+// Las contrasenas de aplicacion de Google se muestran en 4 grupos separados por espacios: se
+// guardan sin ellos. Las demas contrasenas no se tocan (pueden contener espacios).
+std::string normalizePassword(const Account& account, const std::string& password);
+
 class AccountStore
 {
 public:

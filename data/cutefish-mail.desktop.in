@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mail
+Name[es]=Correo
+Comment=Mail client for Cutefish
+Comment[es]=Cliente de correo para Cutefish
+Exec=@CMAKE_INSTALL_FULL_BINDIR@/cutefish-mail
+Icon=cutefish-mail
+Categories=Network;Email;
+StartupNotify=true

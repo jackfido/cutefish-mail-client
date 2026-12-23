@@ -9,6 +9,7 @@
 
 #include "core/i18n.h"
 #include "form_helpers.h"
+#include "icon_button.h"
 #include "tr.h"
 #include "ui/button.h"
 #include "ui/combo_box.h"
@@ -62,9 +63,9 @@ public:
         buttons->setSpacing(8);
         buttons->setLayoutHints({.fillWidth = true});
         buttons->addStretch();
-        auto* cancel = buttons->addChild<Button>(tr("Cancel"));
+        auto* cancel = buttons->addChild<IconButton>("mail-close", tr("Cancel"));
         cancel->onClicked = [this] { finish(); };
-        auto* save = buttons->addChild<Button>(tr("Save"));
+        auto* save = buttons->addChild<IconButton>("mail-save", tr("Save"));
         save->onClicked = [this] { save_(); };
     }
 

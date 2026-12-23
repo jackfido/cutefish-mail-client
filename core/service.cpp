@@ -485,7 +485,7 @@ void MailService::send(const std::string& accountId, OutgoingMessage message, Do
         const std::string sent = folderForRole(accountId, FolderRole::Sent);
         if (account.protocol == Protocol::Pop3) { // sin IMAP no hay APPEND: la copia queda en la carpeta local
             m_db.insertLocalMessage(account.id, sent.empty() ? kPopSent : sent, raw, FlagSeen, int64_t(std::time(nullptr)));
-        } else if (!sent.empty()) {
+        } else if (!sent.empty() && !serverKeepsSentCopy(account)) { // Gmail ya la guardo al recibirla por SMTP
             std::string appendError;
             const bool ok = withSession(accountId, appendError, [&](ImapClient& client, const Account&, std::string& err) {
                 return client.append(sent, raw, FlagSeen, err);

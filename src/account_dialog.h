@@ -108,9 +108,9 @@ public:
         buttons->addStretch();
         m_test = buttons->addChild<IconButton>("mail-plug", tr("Test Connection"));
         m_test->onClicked = [this] { test(); };
-        auto* cancel = buttons->addChild<Button>(tr("Cancel"));
+        auto* cancel = buttons->addChild<IconButton>("mail-close", tr("Cancel"));
         cancel->onClicked = [this] { finish(); };
-        m_save = buttons->addChild<Button>(tr("Save"));
+        m_save = buttons->addChild<IconButton>("mail-save", tr("Save"));
         m_save->onClicked = [this] { save(); };
 
         load();
@@ -305,7 +305,7 @@ private:
             setStatus(tr("Enter the password"), true);
             return;
         }
-        std::string password = m_password->text();
+        std::string password = mailcore::normalizePassword(*account, m_password->text());
         if (password.empty() && m_existing) {
             setStatus(tr("Enter the password to test the connection"), true);
             return;
@@ -333,8 +333,8 @@ private:
             return;
         }
         const bool allowFile = m_fileSecret->isChecked();
-        const bool ok = m_existing ? m_controller.updateAccount(*account, m_password->text(), allowFile, error)
-                                   : !m_controller.addAccount(*account, m_password->text(), allowFile, error).empty();
+        const bool ok = m_existing ? m_controller.updateAccount(*account, mailcore::normalizePassword(*account, m_password->text()), allowFile, error)
+                                   : !m_controller.addAccount(*account, mailcore::normalizePassword(*account, m_password->text()), allowFile, error).empty();
         if (!ok) {
             if (error.rfind("KEYRING:", 0) == 0) {
                 error = error.substr(8);
@@ -378,8 +378,7 @@ private:
     ComboBox* m_protocol;
     Column* m_fields;
     Label *m_hint, *m_status;
-    IconButton *m_test, *m_remove = nullptr;
-    Button* m_save;
+    IconButton *m_test, *m_save, *m_remove = nullptr;
     std::unique_ptr<ConfirmDialog> m_confirm;
     bool m_hostsTouched = false;
 };

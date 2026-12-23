@@ -116,7 +116,10 @@ if(CUTEFISH_MAIL_BUILD_APP)
     endif()
 
     install(TARGETS cutefish-mail RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-    install(FILES data/cutefish-mail.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    # El .desktop se genera con la ruta ABSOLUTA del ejecutable instalado (Exec=<prefijo>/bin/cutefish-mail),
+    # asi el lanzador funciona aunque ~/.local/bin no este en el PATH de la sesion.
+    configure_file(data/cutefish-mail.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/cutefish-mail.desktop @ONLY)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-mail.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     # icono (buzon con pecesito) en el tema hicolor, todos los tamanos
     install(DIRECTORY data/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
 endif()

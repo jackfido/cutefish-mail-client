@@ -37,6 +37,8 @@ const Glyph kGlyphs[] = {
     {"mail-folder", R"svg(<path d="M3 7a2 2 0 0 1 2-2h4l2 2.2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>)svg"},
     {"mail-envelope", R"svg(<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7 12 13l8.5-6"/>)svg"},
     {"mail-envelope-open", R"svg(<path d="M3 10 12 4l9 6v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3.5 10.5 12 16l8.5-5.5"/>)svg"},
+    {"mail-close", R"svg(<path d="M6 6l12 12M18 6 6 18"/>)svg"},
+    {"mail-save", R"svg(<path d="M6 3h10l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 3v5h7V3"/><path d="M7 21v-7h10v7"/>)svg"},
     {"mail-text", R"svg(<path d="M4 6.5h16M4 11h16M4 15.5h10M4 20h12"/>)svg"},
     {"mail-code", R"svg(<path d="M9 7 4 12l5 5"/><path d="M15 7l5 5-5 5"/>)svg"},
     {"mail-image", R"svg(<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16.5 16 11 7.5 20"/>)svg"},

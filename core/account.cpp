@@ -338,6 +338,27 @@ std::optional<Account> accountPreset(const std::string& email)
     return a;
 }
 
+namespace {
+bool isGoogleHost(std::string host)
+{
+    std::transform(host.begin(), host.end(), host.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return host.find("gmail.com") != std::string::npos || host.find("googlemail.com") != std::string::npos;
+}
+} // namespace
+
+bool serverKeepsSentCopy(const Account& account) { return isGoogleHost(account.smtpHost); }
+
+std::string normalizePassword(const Account& account, const std::string& password)
+{
+    if (!isGoogleHost(account.imapHost) && !isGoogleHost(account.smtpHost))
+        return password;
+    std::string out;
+    for (const char c : password)
+        if (!std::isspace(static_cast<unsigned char>(c)))
+            out += c;
+    return out;
+}
+
 AccountStore::AccountStore(std::string path)
     : m_path(path.empty() ? defaultPath() : std::move(path))
 {

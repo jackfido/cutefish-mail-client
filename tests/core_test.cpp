@@ -275,6 +275,19 @@ static void testRelaunch()
     close(leak[1]);
 }
 
+static void testGmailSpecifics()
+{
+    Account g = *accountPreset("ana@gmail.com");
+    CHECK(serverKeepsSentCopy(g));                                          // no se duplica en Enviados
+    CHECK(normalizePassword(g, "abcd efgh ijkl mnop") == "abcdefghijklmnop"); // contrasena de aplicacion con espacios
+    CHECK(normalizePassword(g, " abcd\tefgh ") == "abcdefgh");
+    Account other = *accountPreset("ana@ejemplo.org");
+    CHECK(!serverKeepsSentCopy(other));
+    CHECK(normalizePassword(other, "mi clave con espacios") == "mi clave con espacios"); // otras no se tocan
+    Account outlook = *accountPreset("ana@outlook.com");
+    CHECK(!serverKeepsSentCopy(outlook));
+}
+
 static void testAccounts()
 {
     const std::string path = "/tmp/mt/accounts_test.conf";
@@ -731,6 +744,7 @@ int main(int argc, char** argv)
     testI18n();
     testRelaunch();
     testAccounts();
+    testGmailSpecifics();
     testSecretFallback();
     if (const char* host = std::getenv("MAILTEST_HOST")) {
         // Casos "de laboratorio": certificado no verificado y SMTP sin TLS

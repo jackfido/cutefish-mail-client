@@ -1,4 +1,4 @@
-# Cutefish Mail (v2)
+# Cutefish Mail
 
 Cliente de correo nativo para Cutefish, sobre `cutefish-toolkit` (C++20, Wayland, Skia).
 
@@ -56,10 +56,6 @@ tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
   parametros se pasan por valor y las filas copian su callback antes de invocarlo.
 - Las bases de datos existentes se migran solas (se conservan tus mensajes IMAP).
 
-## Novedades de la v5
-
-- Idiomas (ingles por defecto + espanol) y menu **Settings...** (ver "Idiomas").
-
 ## Novedades de la v4
 
 - **Cierre por `std::bad_alloc` al abrir Papelera**: la primera correccion (parametros por valor y copia de callbacks) fue
@@ -71,6 +67,38 @@ tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
   (con nombres de funcion) en la terminal y en `~/.local/state/cutefish/mail/mail.log`. Para un fallo reproducible tambien:
   `gdb -batch -ex run -ex bt --args ./build/cutefish-mail`.
 - **Icono**: buzon con un pecesito, en `data/icons/hicolor` (SVG + PNG de 16 a 512 px), instalado por CMake y enlazado desde el `.desktop`.
+
+## Conectar Gmail, Outlook y otros proveedores
+
+Hoy la aplicacion inicia sesion con **contrasena** (IMAP/POP3 + SMTP). Lo que funciona y lo que no:
+
+| Proveedor | Estado | Como |
+|---|---|---|
+| **Gmail personal** | Funciona | Activa la verificacion en dos pasos, crea una *contrasena de aplicacion* en `myaccount.google.com/apppasswords` y pegala (con o sin espacios) en el campo Contrasena. Servidores: `imap.gmail.com:993` y `smtp.gmail.com:465` (SSL/TLS) o `587` (STARTTLS); el usuario es el correo completo. |
+| Gmail de trabajo/escuela (Workspace) | No | Google no admite contrasenas de aplicacion en estas cuentas: solo OAuth2. |
+| **Outlook.com / Hotmail / Microsoft 365** | No | Microsoft exige OAuth2 para IMAP/SMTP. |
+| **Yahoo, iCloud** | Funciona | Contrasena especifica de aplicacion generada en la configuracion de seguridad de la cuenta. |
+| Cualquier otro IMAP/POP3 (Fastmail, hosting propio...) | Funciona | Contrasena normal o de aplicacion. |
+
+Gmail guarda por si mismo una copia en *Enviados* de lo que sale por su SMTP, por lo que la aplicacion **no** sube una segunda copia
+por IMAP (evita duplicados).
+
+### Para soportar OAuth2 (Gmail de Workspace, Outlook, Hotmail...)
+
+Requiere trabajo de la aplicacion (flujo de autorizacion con PKCE y redireccion local, SASL XOAUTH2 en IMAP/SMTP, renovacion de tokens
+guardados en el llavero) y un identificador de cliente registrado por el usuario o el distribuidor:
+
+- **Google**: proyecto en Google Cloud Console, cliente de tipo "Aplicacion de escritorio", alcance `https://mail.google.com/`
+  (restringido). En modo *Testing* los tokens de renovacion caducan a los 7 dias; para uso personal se publica el proyecto
+  (pantalla de "app no verificada"). Distribuirla a mas de 100 usuarios exige la verificacion de alcance restringido de Google.
+- **Microsoft**: registro de aplicacion en Microsoft Entra, cliente publico (cuentas organizativas y personales), alcances
+  `https://outlook.office.com/IMAP.AccessAsUser.All`, `https://outlook.office.com/SMTP.Send` y `offline_access`.
+  Hay reportes de cuentas nuevas de Outlook.com donde el SMTP sigue rechazando la autenticacion aunque IMAP funcione.
+
+
+## Novedades de la v5
+
+- Idiomas (ingles por defecto + espanol) y menu **Settings...** (ver "Idiomas").
 
 ## Iconos y desplazamiento (v6)
 
@@ -122,6 +150,7 @@ cd cutefish-mail
 cmake -B build -DCMAKE_PREFIX_PATH=$HOME/.local
 cmake --build build -j$(nproc)
 ./build/cutefish-mail          # --dark para tema oscuro
+cmake --install build           # Instalar
 ```
 
 Solo la capa core y sus pruebas (sin toolkit):
