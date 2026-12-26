@@ -35,7 +35,7 @@ jobs:
             > /etc/apt/sources.list.d/cutefish.list
 
           apt-get update
-          apt-get install -y cutefish-toolkit
+          apt-get install -y cutefish-toolkit cutefish-webkit
 
       - name: Obtener el código
         uses: actions/checkout@v4
