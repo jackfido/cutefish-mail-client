@@ -3,34 +3,27 @@ name: Build Cutefish Mail
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 jobs:
-  build:
+  deb:
     runs-on: ubuntu-24.04
     container:
       image: debian:13
-
     steps:
       - name: Instalar dependencias de compilación
         run: |
           apt-get update
           apt-get install -y \
-            ca-certificates \
-            curl \
-            git \
-            g++ \
-            cmake \
-            pkg-config \
-            libssl-dev \
-            libsqlite3-dev \
-            libsecret-1-dev
+            ca-certificates curl git \
+            build-essential debhelper cmake pkg-config \
+            libssl-dev libsqlite3-dev libsecret-1-dev libglib2.0-dev
 
           mkdir -p /etc/apt/keyrings
           curl -fsSLo /etc/apt/keyrings/cutefish.asc \
             https://download.cutefish.org/debian/cutefish.asc
-
           echo "deb [signed-by=/etc/apt/keyrings/cutefish.asc] https://download.cutefish.org/debian trixie-nightly main" \
             > /etc/apt/sources.list.d/cutefish.list
 
@@ -40,17 +33,33 @@ jobs:
       - name: Obtener el código
         uses: actions/checkout@v4
 
-      - name: Compilar e instalar cutefish-mail
+      - name: Construir los .deb
         run: |
-          cmake -B build \
-            -DCMAKE_PREFIX_PATH="$HOME/.local" \
-            -DCMAKE_INSTALL_PREFIX=/usr
-          cmake --build build --parallel
-          DESTDIR="$GITHUB_WORKSPACE/package-root" cmake --install build
+          dpkg-buildpackage -us -uc -b
+          mkdir -p dist
+          mv ../*.deb dist/
 
-      - name: Subir archivos compilados
+      - name: Subir los .deb
         uses: actions/upload-artifact@v4
         with:
-          name: cutefish-mail-install
-          path: package-root/
+          name: cutefish-mail-deb
+          path: dist/*.deb
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: deb
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Descargar los .deb
+        uses: actions/download-artifact@v4
+        with:
+          name: cutefish-mail-deb
+          path: dist
+
+      - name: Publicar el release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.deb

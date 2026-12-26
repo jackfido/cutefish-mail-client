@@ -1,0 +1,24 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@ --buildsystem=cmake
+
+override_dh_auto_configure:
+	dh_auto_configure --builddirectory=build-full -- \
+	-DCMAKE_BUILD_TYPE=Release \
+	-DCUTEFISH_MAIL_WITH_WEBKIT=ON \
+	-DCUTEFISH_MAIL_BUILD_TESTS=OFF
+	dh_auto_configure --builddirectory=build-lite -- \
+	-DCMAKE_BUILD_TYPE=Release \
+	-DCUTEFISH_MAIL_WITH_WEBKIT=OFF \
+	-DCUTEFISH_MAIL_BUILD_TESTS=OFF
+
+override_dh_auto_build:
+	dh_auto_build --builddirectory=build-full
+	dh_auto_build --builddirectory=build-lite
+
+override_dh_auto_install:
+	dh_auto_install --builddirectory=build-full --destdir=debian/cutefish-mail
+	dh_auto_install --builddirectory=build-lite --destdir=debian/cutefish-mail-lite
+
+override_dh_auto_test:

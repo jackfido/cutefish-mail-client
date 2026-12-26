@@ -1,0 +1,40 @@
+Source: cutefish-mail
+Section: mail
+Priority: optional
+Maintainer: jackfido <jackfido@users.noreply.github.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ cmake,
+ pkg-config,
+ libssl-dev,
+ libsqlite3-dev,
+ libsecret-1-dev,
+ cutefish-toolkit,
+ cutefish-webkit
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Homepage: https://github.com/jackfido/cutefish-mail-client
+
+Package: cutefish-mail
+Architecture: any
+Depends: cutefish-toolkit, cutefish-webkit, ${shlibs:Depends}, ${misc:Depends}
+Conflicts: cutefish-mail-lite
+Replaces: cutefish-mail-lite
+Description: native mail client for the Cutefish desktop (HTML viewer)
+ IMAP, POP3 and SMTP client with multiple accounts, SQLite cache,
+ keyring passwords (libsecret) and sanitized HTML mail rendered with
+ cutefish-webkit. English and Spanish.
+ .
+ This variant includes the HTML viewer and depends on cutefish-webkit.
+
+Package: cutefish-mail-lite
+Architecture: any
+Depends: cutefish-toolkit, ${shlibs:Depends}, ${misc:Depends}
+Conflicts: cutefish-mail
+Replaces: cutefish-mail
+Description: native mail client for the Cutefish desktop (no WebKit)
+ IMAP, POP3 and SMTP client with multiple accounts, SQLite cache and
+ keyring passwords (libsecret). English and Spanish.
+ .
+ This variant shows HTML mail as plain text and does not need
+ cutefish-webkit.
