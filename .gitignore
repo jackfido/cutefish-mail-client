@@ -66,3 +66,18 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# builds locales
+build/
+build-full/
+build-lite/
+
+# residuos de empaquetado
+debian/.debhelper/
+debian/debhelper-build-stamp
+debian/files
+debian/*.substvars
+debian/*.debhelper.log
+debian/cutefish-mail/
+debian/cutefish-mail-lite/
+debian/tmp/
