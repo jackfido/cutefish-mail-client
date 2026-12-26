@@ -17,6 +17,8 @@ jobs:
         run: |
           apt-get update
           apt-get install -y \
+            ca-certificates \
+            curl \
             git \
             g++ \
             cmake \
@@ -24,6 +26,16 @@ jobs:
             libssl-dev \
             libsqlite3-dev \
             libsecret-1-dev
+
+          mkdir -p /etc/apt/keyrings
+          curl -fsSLo /etc/apt/keyrings/cutefish.asc \
+            https://download.cutefish.org/debian/cutefish.asc
+
+          echo "deb [signed-by=/etc/apt/keyrings/cutefish.asc] https://download.cutefish.org/debian trixie-nightly main" \
+            > /etc/apt/sources.list.d/cutefish.list
+
+          apt-get update
+          apt-get install -y cutefish-toolkit
 
       - name: Obtener el código
         uses: actions/checkout@v4
