@@ -715,6 +715,49 @@ static void embedInlineImages(ParsedMessage& m)
     m.attachments = std::move(kept);
 }
 
+std::string previewFromText(std::string_view text, size_t maxBytes)
+{
+    // saltos de linea y espacios repetidos -> uno solo; las lineas citadas (">") no aportan nada a la vista previa
+    std::string out;
+    bool space = true;
+    size_t pos = 0;
+    while (pos < text.size() && out.size() < maxBytes + 16) {
+        size_t eol = text.find('\n', pos);
+        if (eol == std::string_view::npos)
+            eol = text.size();
+        std::string_view line = text.substr(pos, eol - pos);
+        pos = eol + 1;
+        size_t first = 0;
+        while (first < line.size() && (line[first] == ' ' || line[first] == '\t' || line[first] == '\r'))
+            ++first;
+        if (first < line.size() && line[first] == '>')
+            continue;
+        for (const char c : line.substr(first)) {
+            if (c == ' ' || c == '\t' || c == '\r') {
+                if (!space)
+                    out += ' ';
+                space = true;
+            } else {
+                out += c;
+                space = false;
+            }
+        }
+        if (!space) {
+            out += ' ';
+            space = true;
+        }
+    }
+    while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return clampUtf8(sanitizeUtf8(out), maxBytes);
+}
+
+std::string makePreview(std::string_view partialRawMessage)
+{
+    const ParsedMessage m = parseMessage(partialRawMessage);
+    return previewFromText(m.text.empty() ? htmlToText(m.html) : m.text);
+}
+
 ParsedMessage parseHeaders(std::string_view rawHeaders)
 {
     const Entity entity = splitEntity(std::string(rawHeaders) + "\r\n\r\n");

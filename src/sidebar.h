@@ -1,15 +1,17 @@
-// Panel izquierdo: selector de cuenta y lista de carpetas.
+// Barra lateral estilo Mail de macOS: secciones con encabezado pequeno (Favorites y una por cuenta),
+// iconos con el color de acento, fila seleccionada con fondo suave y contador de no leidos a la derecha.
 #pragma once
 
 #include <memory>
+#include <utility>
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "app_controller.h"
+#include "panes.h"
 #include "tr.h"
-#include "ui/combo_box.h"
 #include "ui/icon.h"
 #include "ui/label.h"
 #include "ui/layout.h"
@@ -22,87 +24,75 @@ namespace mail {
 
 using namespace cutefish::ui;
 
-inline const char* folderIcon(const mailcore::FolderRow& f)
-{
-    using mailcore::FolderRole;
-    switch (f.role) {
-    case FolderRole::Inbox: return "mail-inbox";
-    case FolderRole::Sent: return "mail-send";
-    case FolderRole::Drafts: return "mail-drafts";
-    case FolderRole::Trash: return "mail-trash";
-    case FolderRole::Junk: return "mail-junk";
-    case FolderRole::Archive: return "mail-archive";
-    default: return "mail-folder";
-    }
-}
+constexpr double kSidebarRowHeight = 30;
 
-inline std::string folderTitle(const mailcore::FolderRow& f)
-{
-    using mailcore::FolderRole;
-    switch (f.role) {
-    case FolderRole::Inbox: return tr("Inbox");
-    case FolderRole::Sent: return tr("Sent");
-    case FolderRole::Drafts: return tr("Drafts");
-    case FolderRole::Trash: return tr("Trash");
-    case FolderRole::Junk: return tr("Junk");
-    case FolderRole::Archive: return tr("Archive");
-    default: return f.name;
-    }
-}
-
-class FolderRowView : public View
+class SidebarRowView : public View
 {
 public:
     std::function<void()> onClicked;
 
-    FolderRowView()
+    SidebarRowView()
         : m_icon(addChild<Icon>("mail-folder", 16))
-        , m_name(addChild<Label>())
-        , m_count(addChild<Label>())
+        , m_title(addChild<Label>())
+        , m_badge(addChild<Label>())
     {
-        m_name->setVerticallyCentered(true);
-        m_count->setVerticallyCentered(true);
-        m_count->setTextAlignment(Label::TextAlignment::Right);
-        m_count->setFontSize(12);
+        m_title->setVerticallyCentered(true);
+        m_badge->setVerticallyCentered(true);
+        m_badge->setTextAlignment(Label::TextAlignment::Right);
+        m_badge->setFontSize(12);
     }
 
-    void bind(const mailcore::FolderRow& folder, bool selected)
+    void bind(const SidebarEntry& entry)
     {
-        m_selected = selected;
-        m_icon->setIconName(folderIcon(folder));
-        m_name->setText(folderTitle(folder));
-        m_count->setText(folder.unread > 0 ? std::to_string(folder.unread) : std::string());
+        m_header = entry.kind == SidebarEntry::Kind::Header;
+        m_selected = entry.selected && !m_header;
         const Theme& theme = Theme::current();
-        const Color main = selected ? theme.highlightedText : theme.text;
-        m_name->setColor(main);
-        m_icon->setColor(selected ? std::optional<Color>(theme.highlightedText) : std::nullopt);
-        m_count->setColor(selected ? theme.highlightedText : theme.disabledText);
-        m_name->setWeight(folder.unread > 0 ? 600 : 400);
+        m_icon->setVisible(!m_header);
+        m_badge->setVisible(!m_header);
+        m_title->setText(entry.title);
+        if (m_header) {
+            m_title->setFontSize(11.5);
+            m_title->setWeight(600);
+            m_title->setColor(theme.disabledText);
+        } else {
+            m_title->setFontSize(13.5);
+            m_title->setWeight(m_selected ? 600 : 400);
+            m_title->setColor(theme.text);
+            m_icon->setIconName(entry.icon);
+            m_icon->setColor(std::optional<Color>(theme.highlight)); // los iconos de la barra llevan el color de acento
+            m_badge->setText(entry.badge > 0 ? std::to_string(entry.badge) : std::string());
+            m_badge->setColor(theme.disabledText);
+        }
         requestPaint();
     }
 
-    bool acceptsPointer() const override { return true; }
+    bool acceptsPointer() const override { return !m_header; }
 
 protected:
     void layout() override
     {
         const double w = geometry().width;
-        m_icon->setGeometry({18, (geometry().height - 16) / 2, 16, 16});
-        m_name->setGeometry({42, 0, w - 42 - 56, geometry().height});
-        m_count->setGeometry({w - 56, 0, 44, geometry().height});
+        const double h = geometry().height;
+        if (m_header) {
+            m_title->setGeometry({18, 8, w - 36, h - 8}); // el texto queda abajo: deja aire sobre la seccion
+            return;
+        }
+        m_icon->setGeometry({18, (h - 16) / 2, 16, 16});
+        m_title->setGeometry({44, 0, w - 44 - 52, h});
+        m_badge->setGeometry({w - 52, 0, 38, h});
     }
 
     void paint(Painter& painter) override
     {
         if (m_selected)
-            painter.fillRoundedRect(localRect().adjusted(8, 1, -8, -1), 8, Theme::current().highlight);
+            painter.fillRoundedRect(localRect().adjusted(8, 1, -8, -1), 8, Theme::current().text.withAlpha(0.11));
     }
 
     void pointerRelease(const PointerEvent& event) override
     {
-        // Copia local: la accion recarga la lista, que reasigna onClicked de esta misma fila
-        // y destruiria el closure que se esta ejecutando.
-        if (localRect().contains(event.position)) {
+        // Copia local: la accion recarga la lista, que reasigna onClicked de esta misma fila y
+        // destruiria el closure que se esta ejecutando.
+        if (event.button == MouseButton::Left && localRect().contains(event.position)) {
             const auto action = onClicked;
             if (action)
                 action();
@@ -111,8 +101,9 @@ protected:
 
 private:
     Icon* m_icon;
-    Label* m_name;
-    Label* m_count;
+    Label* m_title;
+    Label* m_badge;
+    bool m_header = false;
     bool m_selected = false;
 };
 
@@ -122,59 +113,56 @@ public:
     explicit Sidebar(AppController& controller)
         : m_controller(controller)
     {
-        setMargins({0, 10, 0, 10});
-        setSpacing(6);
-
-        m_accounts = addChild<ComboBox>();
-        m_accounts->setLayoutHints({.fillWidth = true, .margins = {10, 0, 10, 0}});
-        m_accounts->onActivated = [this](int index) {
-            if (index >= 0 && size_t(index) < m_accountIds.size())
-                m_controller.selectAccount(m_accountIds[size_t(index)]);
-        };
+        setMargins({0, 2, 0, 8});
 
         m_list = addChild<ListView>();
         m_list->setLayoutHints({.fillWidth = true, .fillHeight = true});
-        m_list->setRowHeight(32);
-        m_list->createItem = [this] {
-            auto row = std::make_unique<FolderRowView>();
-            return row;
-        };
+        m_list->setRowHeight(kSidebarRowHeight);
+        m_list->createItem = [] { return std::make_unique<SidebarRowView>(); };
         m_list->bindItem = [this](View* item, size_t row) {
-            auto* view = static_cast<FolderRowView*>(item);
-            const mailcore::FolderRow& folder = m_rows[row];
-            view->bind(folder, folder.path == m_controller.currentFolder());
-            view->onClicked = [this, path = folder.path] { m_controller.selectFolder(path); };
+            auto* view = static_cast<SidebarRowView*>(item);
+            const SidebarEntry& entry = m_entries[row];
+            view->bind(entry);
+            if (entry.kind == SidebarEntry::Kind::Header) {
+                view->onClicked = nullptr;
+                return;
+            }
+            view->onClicked = [this, kind = entry.view, account = entry.account, folder = entry.folder] {
+                // valores locales: el controlador recarga la lista y destruye este closure durante la llamada
+                std::string a = account, f = folder;
+                if (kind == MailboxView::Folder)
+                    m_controller.selectFolder(std::move(a), std::move(f));
+                else
+                    m_controller.selectView(kind);
+            };
         };
     }
 
-    // Vuelve a leer cuentas y carpetas del controlador.
     void update()
     {
-        const std::vector<mailcore::Account> accounts = m_controller.accounts();
-        m_accountIds.clear();
-        std::vector<std::string> titles;
-        int current = 0;
-        for (size_t i = 0; i < accounts.size(); ++i) {
-            m_accountIds.push_back(accounts[i].id);
-            titles.push_back(accounts[i].email);
-            if (accounts[i].id == m_controller.currentAccount())
-                current = int(i);
-        }
-        m_accounts->setItems(titles);
-        m_accounts->setCurrentIndex(current);
-        m_accounts->setVisible(accounts.size() > 1);
-
-        m_rows = m_controller.folders();
-        m_list->setRowCount(m_rows.size());
+        m_entries = m_controller.sidebarEntries();
+        m_list->setRowCount(m_entries.size());
         m_list->reload();
     }
 
 private:
     AppController& m_controller;
-    ComboBox* m_accounts;
     ListView* m_list;
-    std::vector<std::string> m_accountIds;
-    std::vector<mailcore::FolderRow> m_rows;
+    std::vector<SidebarEntry> m_entries;
+};
+
+// Columna de la barra lateral: sin fondo propio cuando el compositor desenfoca (se ve el escritorio
+// desenfocado, como en macOS); con un fondo gris opaco si no hay desenfoque disponible.
+class SidebarPane : public Column
+{
+protected:
+    void paint(Painter& painter) override
+    {
+        const bool blurred = window() && window()->backgroundGlassAvailable();
+        painter.fillRoundedRect(localRect(), 0,
+                                blurred ? themeColor(ColorId::SecondBackground).withAlpha(0.45)
+                                        : themeColor(ColorId::SecondBackground));
+    }
 };
 
 } // namespace mail

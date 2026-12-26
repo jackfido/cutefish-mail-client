@@ -463,6 +463,8 @@ void ImapClient::parseFetchHeaders(const Untagged& u, ImapHeaderInfo& info)
     }
     if (!u.literals.empty())
         info.rawHeaders = u.literals[0];
+    if (u.literals.size() > 1)
+        info.partialText = u.literals[1];
 }
 
 bool ImapClient::fetchHeaders(uint32_t fromUid, uint32_t toUid, std::vector<ImapHeaderInfo>& out,
@@ -471,7 +473,7 @@ bool ImapClient::fetchHeaders(uint32_t fromUid, uint32_t toUid, std::vector<Imap
     const std::string range = std::to_string(fromUid) + ":" + (toUid ? std::to_string(toUid) : "*");
     Response response;
     if (!command("UID FETCH " + range
-                     + " (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)])",
+                     + " (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES MIME-VERSION CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.4096>)",
                  response, error))
         return false;
     if (!response.ok) {
@@ -497,7 +499,7 @@ bool ImapClient::fetchLatestHeaders(uint32_t count, uint32_t exists, std::vector
     const uint32_t first = exists > count ? exists - count + 1 : 1;
     Response response;
     if (!command("FETCH " + std::to_string(first) + ":" + std::to_string(exists)
-                     + " (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES)])",
+                     + " (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES MIME-VERSION CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.4096>)",
                  response, error))
         return false;
     if (!response.ok) {

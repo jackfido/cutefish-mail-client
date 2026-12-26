@@ -40,64 +40,65 @@ namespace mail {
 
 using namespace cutefish::ui;
 
-class MailView : public Column
+// Ventana completa. La ventana es translucida y el compositor desenfoca lo que hay detras; solo la barra lateral
+// deja ver ese desenfoque, porque la lista y el lector se pintan opacos (igual que las apps nativas de macOS).
+class MailView : public Row
 {
 public:
-    static constexpr double kSidebarMin = 150;
-    static constexpr double kSidebarMax = 300;
-    static constexpr double kSidebarDefault = 200;
+    static constexpr double kSidebarMin = 190;
+    static constexpr double kSidebarMax = 320;
+    static constexpr double kSidebarDefault = 232;
 
     MailView(AppController& controller, Actions& actions)
     {
-        auto* header = addChild<WindowHeader>();
+        m_sidebarPane = addChild<SidebarPane>();
+        m_sidebarPane->setLayoutHints({.fillHeight = true, .preferredWidth = kSidebarDefault});
+        // la barra de 52 px de la columna izquierda lleva los botones de ventana del toolkit
+        auto* header = m_sidebarPane->addChild<WindowHeader>(kBandHeight);
         header->setLayoutHints({.fillWidth = true});
-        auto* title = header->setContent<Label>(tr("Mail"));
-        title->setWeight(600);
-        title->setTextAlignment(Label::TextAlignment::Center);
-        title->setVerticallyCentered(true);
+        m_sidebar = m_sidebarPane->addChild<Sidebar>(controller);
+        m_sidebar->setLayoutHints({.fillWidth = true, .fillHeight = true});
 
-        auto* toolbar = addChild<Row>();
-        toolbar->setMargins({12, 6, 12, 6});
-        toolbar->setSpacing(8);
-        toolbar->setLayoutHints({.fillWidth = true});
-        auto* compose = toolbar->addChild<IconButton>("mail-compose", tr("New Message"));
-        compose->onClicked = [&actions] { if (actions.newMessage) actions.newMessage(); };
-        auto* refresh = toolbar->addChild<IconButton>("mail-refresh", tr("Refresh"));
-        refresh->onClicked = [&actions] { if (actions.refresh) actions.refresh(); };
-        toolbar->addStretch();
-        m_busy = toolbar->addChild<Label>();
-        m_busy->setFontSize(12);
-        m_busy->setColor(Theme::current().disabledText);
-
-        auto* body = addChild<Row>();
-        body->setLayoutHints({.fillWidth = true, .fillHeight = true});
-
-        m_sidebar = body->addChild<Sidebar>(controller);
-        m_sidebar->setLayoutHints({.fillHeight = true, .preferredWidth = kSidebarDefault});
-
-        auto* divider = body->addChild<SidebarDivider>(kSidebarMin, kSidebarMax, kSidebarDefault);
+        auto* divider = addChild<SidebarDivider>(kSidebarMin, kSidebarMax, kSidebarDefault);
         divider->setLayoutHints({.fillHeight = true, .preferredWidth = SidebarDivider::kWidth});
         divider->onResized = [this](double width) {
-            m_sidebar->setLayoutHints({.fillHeight = true, .preferredWidth = width});
+            m_sidebarPane->setLayoutHints({.fillHeight = true, .preferredWidth = width});
         };
 
-        m_list = body->addChild<MessageListPanel>(controller, actions);
+        m_list = addChild<MessageListPanel>(controller, actions);
         m_list->setLayoutHints({.fillHeight = true, .preferredWidth = 340});
 
-        m_reader = body->addChild<Reader>(controller, actions);
+        m_reader = addChild<Reader>(controller, actions);
         m_reader->setLayoutHints({.fillWidth = true, .fillHeight = true});
     }
 
     Sidebar* sidebar() const { return m_sidebar; }
     MessageListPanel* list() const { return m_list; }
     Reader* reader() const { return m_reader; }
-    void setBusy(bool busy) { m_busy->setText(busy ? tr("Syncing…") : ""); }
+
+protected:
+    void layout() override
+    {
+        Row::layout();
+        applyBlur();
+    }
 
 private:
+    // El compositor desenfoca el cuerpo completo de la ventana (con esquinas redondeadas, salvo maximizada o en mosaico).
+    void applyBlur()
+    {
+        Window* w = window();
+        if (!w || !w->backgroundGlassAvailable())
+            return;
+        const WindowStates& st = w->states();
+        const double radius = st.maximized || st.fullScreen || st.tiled ? 0 : Theme::current().windowRadius;
+        w->setBackgroundBlur(localRect(), radius);
+    }
+
+    SidebarPane* m_sidebarPane;
     Sidebar* m_sidebar;
     MessageListPanel* m_list;
     Reader* m_reader;
-    Label* m_busy;
 };
 
 class MailApp
@@ -111,11 +112,13 @@ public:
         buildActions();
 
         m_window.setTitle(tr("Mail"));
-        m_window.setMinimumSize({1040, 560}); // la barra del lector necesita ~430 px
-        m_window.resize({1180, 740});
+        m_window.setMinimumSize({1120, 600}); // la barra del lector necesita ~505 px
+        m_window.resize({1240, 780});
         auto view = std::make_unique<MailView>(m_controller, m_actions);
         m_view = view.get();
         m_window.setContentView(std::move(view));
+        if (m_window.backgroundGlassAvailable()) // ventana translucida sobre el desenfoque del compositor
+            m_window.setBackgroundColor(ColorId::TranslucentWindowBackground);
 
         m_view->reader()->onOpenLink = [this](const std::string& url) { openLink(url); };
 
@@ -229,7 +232,7 @@ private:
             updateMenus();
         };
         m_controller.onAccountsChanged = [this] { refreshAll(); };
-        m_controller.onBusyChanged = [this](bool busy) { m_view->setBusy(busy); };
+        m_controller.onBusyChanged = [this](bool busy) { m_view->list()->setBusy(busy); };
         m_controller.onStatus = [this](const std::string& message, bool isError) {
             if (!message.empty())
                 m_toast.show(isError ? tr("Error: %1", {message}) : message,

@@ -1,4 +1,7 @@
-# Cutefish Mail (v2)
+# Cutefish Mail
+
+> English version: [README.md](README.md) (ordered by version).
+
 
 Cliente de correo nativo para Cutefish, sobre `cutefish-toolkit` (C++20, Wayland, Skia).
 
@@ -56,6 +59,21 @@ tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
   parametros se pasan por valor y las filas copian su callback antes de invocarlo.
 - Las bases de datos existentes se migran solas (se conservan tus mensajes IMAP).
 
+## Rediseno estilo Mail de macOS (v7)
+
+- Ventana **translucida con desenfoque** del compositor: solo la barra lateral deja ver el fondo desenfocado; la lista y el lector se
+  pintan opacos (como las apps nativas de macOS). Si el compositor no ofrece desenfoque, la barra lateral usa un fondo gris opaco.
+- **Barra lateral con secciones**: *Favorites* (All Inboxes con contador, Flagged, All Drafts, All Sent) y una seccion por cuenta con
+  sus carpetas, iconos de acento y contadores de no leidos. Los botones de ventana del toolkit quedan sobre la barra lateral.
+- **Buzones unificados** entre cuentas (All Inboxes, Flagged, All Drafts, All Sent). Se abre en "All Inboxes".
+- Encabezado de la lista con titulo y conteo ("52 messages, 13 unread"); filas de cuatro lineas: remitente + origen ("Inbox - cuenta"
+  en vistas unificadas) + fecha, asunto, y **vista previa de dos lineas** (se trae al sincronizar: IMAP pide solo los primeros 4 KB del
+  cuerpo; POP3 la calcula del mensaje descargado).
+- Lector: barra de herramientas con iconos y tooltips (marcar leido, redactar, responder, responder a todos, reenviar, destacar,
+  eliminar) y busqueda a la derecha; encabezado con avatar de iniciales, remitente, asunto, destinatarios y fecha; "No Message Selected".
+- Al refrescar se sincronizan **todas las cuentas** (lista de carpetas, bandeja de entrada y la carpeta que se esta viendo).
+- Migracion automatica de la base de datos (columna `preview`).
+
 ## Novedades de la v5
 
 - Idiomas (ingles por defecto + espanol) y menu **Settings...** (ver "Idiomas").
@@ -71,6 +89,45 @@ tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
   (con nombres de funcion) en la terminal y en `~/.local/state/cutefish/mail/mail.log`. Para un fallo reproducible tambien:
   `gdb -batch -ex run -ex bt --args ./build/cutefish-mail`.
 - **Icono**: buzon con un pecesito, en `data/icons/hicolor` (SVG + PNG de 16 a 512 px), instalado por CMake y enlazado desde el `.desktop`.
+
+## Conectar Gmail, Outlook y otros proveedores
+
+Hoy la aplicacion inicia sesion con **contrasena** (IMAP/POP3 + SMTP). Lo que funciona y lo que no:
+
+| Proveedor | Estado | Como |
+|---|---|---|
+| **Gmail personal** | Funciona | Activa la verificacion en dos pasos, crea una *contrasena de aplicacion* en `myaccount.google.com/apppasswords` y pegala (con o sin espacios) en el campo Contrasena. Servidores: `imap.gmail.com:993` y `smtp.gmail.com:465` (SSL/TLS) o `587` (STARTTLS); el usuario es el correo completo. |
+| Gmail de trabajo/escuela (Workspace) | No | Google no admite contrasenas de aplicacion en estas cuentas: solo OAuth2. |
+| **Outlook.com / Hotmail / Microsoft 365** | No | Microsoft exige OAuth2 para IMAP/SMTP. |
+| **Yahoo, iCloud** | Funciona | Contrasena especifica de aplicacion generada en la configuracion de seguridad de la cuenta. |
+| Cualquier otro IMAP/POP3 (Fastmail, hosting propio...) | Funciona | Contrasena normal o de aplicacion. |
+
+Gmail guarda por si mismo una copia en *Enviados* de lo que sale por su SMTP, por lo que la aplicacion **no** sube una segunda copia
+por IMAP (evita duplicados).
+
+### Para soportar OAuth2 (Gmail de Workspace, Outlook, Hotmail...)
+
+Requiere trabajo de la aplicacion (flujo de autorizacion con PKCE y redireccion local, SASL XOAUTH2 en IMAP/SMTP, renovacion de tokens
+guardados en el llavero) y un identificador de cliente registrado por el usuario o el distribuidor:
+
+- **Google**: proyecto en Google Cloud Console, cliente de tipo "Aplicacion de escritorio", alcance `https://mail.google.com/`
+  (restringido). En modo *Testing* los tokens de renovacion caducan a los 7 dias; para uso personal se publica el proyecto
+  (pantalla de "app no verificada"). Distribuirla a mas de 100 usuarios exige la verificacion de alcance restringido de Google.
+- **Microsoft**: registro de aplicacion en Microsoft Entra, cliente publico (cuentas organizativas y personales), alcances
+  `https://outlook.office.com/IMAP.AccessAsUser.All`, `https://outlook.office.com/SMTP.Send` y `offline_access`.
+  Hay reportes de cuentas nuevas de Outlook.com donde el SMTP sigue rechazando la autenticacion aunque IMAP funcione.
+
+## Iconos y desplazamiento (v6)
+
+- El tema de iconos de Cutefish **no trae los iconos de correo** (responder, reenviar, enviar, adjunto, bandeja, destacado...; solo
+  ~57 simbolicos de acciones). Por eso `src/glyphs.cpp` define un juego propio de 23 glifos de trazo (24x24, estilo SF Symbols) que
+  se tinen con el color del tema (claro, oscuro, deshabilitado, seleccionado) y van dentro del ejecutable: no dependen del tema instalado.
+- `src/icon_button.h`: `IconButton`, un `Button` del toolkit con icono a la izquierda (conserva hover, foco y teclado). El lector usa
+  texto+icono para Responder / Responder a todos / Reenviar, y solo icono con tooltip para Destacar, Marcar leido/no leido y Eliminar.
+  Las carpetas muestran su icono por funcion y la lista marca banderas y adjuntos con iconos.
+- El formulario de cuenta ahora es un "sheet": los campos van en una zona **desplazable** y los botones quedan fijos abajo.
+- `python3 tools/check_glyphs.py` (y la prueba `glyphs` de CTest) falla si el codigo usa un icono que no existe.
+- Para agregar un icono: una linea en `src/glyphs.cpp` (`{"mail-xxx", R"svg(...)svg"}`) con trazos `currentColor` en una rejilla 24x24.
 
 ## Idiomas
 
@@ -109,10 +166,7 @@ cmake --install build
 cd cutefish-mail
 cmake -B build -DCMAKE_PREFIX_PATH=$HOME/.local
 cmake --build build -j$(nproc)
-# Ejecutar desde fuente
 ./build/cutefish-mail          # --dark para tema oscuro
-# Instalar en el sistema
-cmake --install build
 ```
 
 Solo la capa core y sus pruebas (sin toolkit):

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <utility>
+#include <algorithm>
 #include <ctime>
 
 namespace mail {
@@ -55,6 +56,32 @@ std::string bodyText(Database& db, int64_t id)
 }
 
 } // namespace
+
+std::string folderDisplayName(const FolderRow& f)
+{
+    switch (f.role) {
+    case FolderRole::Inbox: return tr("Inbox");
+    case FolderRole::Sent: return tr("Sent");
+    case FolderRole::Drafts: return tr("Drafts");
+    case FolderRole::Trash: return tr("Trash");
+    case FolderRole::Junk: return tr("Junk");
+    case FolderRole::Archive: return tr("Archive");
+    default: return f.name;
+    }
+}
+
+const char* folderIconName(const FolderRow& f)
+{
+    switch (f.role) {
+    case FolderRole::Inbox: return "mail-inbox";
+    case FolderRole::Sent: return "mail-send";
+    case FolderRole::Drafts: return "mail-drafts";
+    case FolderRole::Trash: return "mail-trash";
+    case FolderRole::Junk: return "mail-junk";
+    case FolderRole::Archive: return "mail-archive";
+    default: return "mail-folder";
+    }
+}
 
 std::string formatDate(int64_t epoch, bool full)
 {
@@ -110,12 +137,10 @@ bool AppController::init(std::string& error)
     const std::vector<Account> all = m_accountStore->accounts();
     if (!all.empty()) {
         m_accountId = all.front().id;
-        const std::vector<FolderRow> rows = m_db.folders(m_accountId);
-        for (const FolderRow& f : rows)
-            if (f.role == FolderRole::Inbox)
-                m_folder = f.path;
+        m_folder = pathForRole(m_accountId, FolderRole::Inbox);
         if (m_folder.empty())
             m_folder = "INBOX";
+        m_view = MailboxView::AllInboxes; // como Mail de macOS: se abre en "All Inboxes"
         reload();
     }
     startTimer();
@@ -125,7 +150,7 @@ bool AppController::init(std::string& error)
 void AppController::startTimer()
 {
     m_timer = m_loop.startTimer(std::chrono::minutes(3), true, [this] {
-        if (!m_accountId.empty() && !isBusy())
+        if (!m_accountStore->accounts().empty() && !isBusy())
             refresh();
     });
 }
@@ -148,12 +173,22 @@ bool AppController::selectedBody(StoredBody& body) const
     return m_selectedId && const_cast<Database&>(m_db).body(m_selectedId, body);
 }
 
+// El mensaje elegido esta en una Papelera (en una vista entre cuentas cada mensaje puede estar en una distinta).
 bool AppController::inTrash() const
 {
-    for (const FolderRow& f : folders())
-        if (f.path == m_folder)
-            return f.role == FolderRole::Trash;
-    return false;
+    const std::optional<MessageRow> row = selected();
+    if (!row)
+        return false;
+    const auto it = m_folderInfo.find(row->account + "\n" + row->folder);
+    return it != m_folderInfo.end() && it->second.second == FolderRole::Trash;
+}
+
+std::string AppController::pathForRole(const std::string& account, FolderRole role) const
+{
+    for (const FolderRow& f : const_cast<Database&>(m_db).folders(account))
+        if (f.role == role)
+            return f.path;
+    return {};
 }
 
 void AppController::begin()
@@ -186,8 +221,22 @@ MailService::Done AppController::tracked(MailService::Done after)
 
 void AppController::reload()
 {
-    m_messages = m_accountId.empty() ? std::vector<MessageRow>{}
-                                     : m_db.messages(m_accountId, m_folder, m_search, 1000);
+    // nombres y funciones de las carpetas, para las filas de la lista y la barra lateral
+    m_folderInfo.clear();
+    for (const Account& a : m_accountStore->accounts())
+        for (const FolderRow& f : m_db.folders(a.id))
+            m_folderInfo[a.id + "\n" + f.path] = {folderDisplayName(f), f.role};
+
+    switch (m_view) {
+    case MailboxView::AllInboxes: m_messages = m_db.messagesForRole(FolderRole::Inbox, m_search, 1000); break;
+    case MailboxView::AllDrafts: m_messages = m_db.messagesForRole(FolderRole::Drafts, m_search, 1000); break;
+    case MailboxView::AllSent: m_messages = m_db.messagesForRole(FolderRole::Sent, m_search, 1000); break;
+    case MailboxView::Flagged: m_messages = m_db.flaggedMessages(m_search, 1000); break;
+    case MailboxView::Folder:
+        m_messages = m_accountId.empty() ? std::vector<MessageRow>{}
+                                         : m_db.messages(m_accountId, m_folder, m_search, 1000);
+        break;
+    }
     if (m_selectedId) {
         bool present = false;
         for (const MessageRow& m : m_messages)
@@ -203,33 +252,49 @@ void AppController::reload()
         onSelectionChanged();
 }
 
-void AppController::selectAccount(std::string id)
+void AppController::selectView(MailboxView view)
 {
-    if (id == m_accountId || !m_accountStore->find(id))
+    if (view == MailboxView::Folder || view == m_view)
         return;
-    m_accountId = id;
-    m_folder = "INBOX";
-    for (const FolderRow& f : m_db.folders(id))
-        if (f.role == FolderRole::Inbox)
-            m_folder = f.path;
+    m_view = view;
     m_selectedId = 0;
     m_search.clear();
     reload();
-    refresh();
+    if (view == MailboxView::AllDrafts)
+        syncRoleEverywhere(FolderRole::Drafts);
+    else if (view == MailboxView::AllSent)
+        syncRoleEverywhere(FolderRole::Sent);
 }
 
-void AppController::selectFolder(std::string path)
+void AppController::syncRoleEverywhere(FolderRole role)
 {
-    if (path == m_folder)
+    for (const Account& a : m_accountStore->accounts()) {
+        const std::string path = pathForRole(a.id, role);
+        if (path.empty())
+            continue;
+        const std::string account = a.id;
+        m_service->syncFolder(account, path, tracked([this](bool ok, const std::string& message) {
+            reload();
+            report(ok, ok ? std::string() : message);
+        }));
+    }
+}
+
+void AppController::selectFolder(std::string account, std::string path)
+{
+    if (m_view == MailboxView::Folder && account == m_accountId && path == m_folder)
         return;
+    m_view = MailboxView::Folder;
+    m_accountId = account;
     m_folder = path;
     m_selectedId = 0;
     m_search.clear();
     reload();
-    const std::string account = m_accountId;
     m_service->syncFolder(account, path, tracked([this, account, path](bool ok, const std::string& message) {
-        if (account == m_accountId && path == m_folder)
+        if (m_view == MailboxView::Folder && account == m_accountId && path == m_folder)
             reload();
+        else
+            reload(); // los contadores de la barra lateral cambian aunque ya se mire otra cosa
         report(ok, message);
     }));
 }
@@ -242,27 +307,38 @@ void AppController::setSearch(std::string text)
 
 void AppController::refresh()
 {
-    if (m_accountId.empty())
-        return;
-    const std::string account = m_accountId;
+    for (const Account& a : m_accountStore->accounts())
+        refreshAccount(a.id);
+}
+
+// Sincroniza la lista de carpetas de la cuenta, su bandeja de entrada (contadores de la barra lateral)
+// y la carpeta que muestra la vista actual.
+void AppController::refreshAccount(std::string account)
+{
     m_service->syncFolders(account, tracked([this, account](bool ok, const std::string& message) {
         if (!ok) {
             report(false, message);
             return;
         }
-        if (account != m_accountId)
-            return;
-        if (m_folder.empty() || m_folder == "INBOX")
-            for (const FolderRow& f : m_db.folders(account))
-                if (f.role == FolderRole::Inbox)
-                    m_folder = f.path;
         reload();
-        const std::string folder = m_folder;
-        m_service->syncFolder(account, folder, tracked([this, account, folder](bool ok2, const std::string& msg2) {
-            if (account == m_accountId && folder == m_folder)
+        std::vector<std::string> toSync;
+        auto add = [&](const std::string& path) {
+            if (!path.empty() && std::find(toSync.begin(), toSync.end(), path) == toSync.end())
+                toSync.push_back(path);
+        };
+        add(pathForRole(account, FolderRole::Inbox));
+        if (m_view == MailboxView::AllDrafts)
+            add(pathForRole(account, FolderRole::Drafts));
+        else if (m_view == MailboxView::AllSent)
+            add(pathForRole(account, FolderRole::Sent));
+        else if (m_view == MailboxView::Folder && m_accountId == account)
+            add(m_folder);
+        for (const std::string& path : toSync) {
+            m_service->syncFolder(account, path, tracked([this](bool ok2, const std::string& msg2) {
                 reload();
-            report(ok2, msg2);
-        }));
+                report(ok2, msg2);
+            }));
+        }
     }));
 }
 
@@ -436,6 +512,7 @@ std::string AppController::addAccount(Account account, const std::string& passwo
     if (m_accountId.empty()) {
         m_accountId = id;
         m_folder = "INBOX";
+        m_view = MailboxView::AllInboxes;
     }
     if (onAccountsChanged)
         onAccountsChanged();
@@ -473,11 +550,12 @@ bool AppController::removeAccount(const std::string& id, std::string& error)
         m_accountId = rest.empty() ? std::string() : rest.front().id;
         m_folder = "INBOX";
         m_selectedId = 0;
+        m_view = MailboxView::AllInboxes;
     }
     reload();
     if (onAccountsChanged)
         onAccountsChanged();
-    if (!m_accountId.empty())
+    if (!m_accountStore->accounts().empty())
         refresh();
     return true;
 }
@@ -496,6 +574,110 @@ void AppController::send(const std::string& accountId, OutgoingMessage message, 
                         if (done)
                             done(ok, text);
                     }));
+}
+
+
+// ----------------------------------------------------------------------------------------------
+// Presentacion: barra lateral y encabezado de la lista
+// ----------------------------------------------------------------------------------------------
+
+std::vector<SidebarEntry> AppController::sidebarEntries() const
+{
+    std::vector<SidebarEntry> out;
+    Database& db = const_cast<Database&>(m_db);
+    auto header = [&](std::string title) {
+        SidebarEntry e;
+        e.kind = SidebarEntry::Kind::Header;
+        e.title = std::move(title);
+        out.push_back(std::move(e));
+    };
+    auto item = [&](std::string title, const char* icon, int badge, MailboxView view, std::string account = {},
+                    std::string folder = {}) {
+        SidebarEntry e;
+        e.title = std::move(title);
+        e.icon = icon;
+        e.badge = badge;
+        e.view = view;
+        e.account = std::move(account);
+        e.folder = std::move(folder);
+        e.selected = view == MailboxView::Folder
+                         ? (m_view == MailboxView::Folder && e.account == m_accountId && e.folder == m_folder)
+                         : m_view == view;
+        out.push_back(std::move(e));
+    };
+
+    const std::vector<Account> accounts = m_accountStore->accounts();
+    if (accounts.empty())
+        return out;
+
+    header(tr("Favorites"));
+    item(tr("All Inboxes"), "mail-inbox", db.unreadCountForRole(FolderRole::Inbox), MailboxView::AllInboxes);
+    item(tr("Flagged"), "mail-flag", 0, MailboxView::Flagged);
+    item(tr("All Drafts"), "mail-drafts", 0, MailboxView::AllDrafts);
+    item(tr("All Sent"), "mail-send", 0, MailboxView::AllSent);
+
+    for (const Account& a : accounts) {
+        header(a.email);
+        for (const FolderRow& f : db.folders(a.id))
+            if (f.selectable)
+                item(folderDisplayName(f), folderIconName(f), f.unread, MailboxView::Folder, a.id, f.path);
+    }
+    return out;
+}
+
+std::string AppController::accountLabel(const std::string& accountId) const
+{
+    const auto a = m_accountStore->find(accountId);
+    return a ? a->email : std::string();
+}
+
+std::string AppController::folderLabel(const MessageRow& m) const
+{
+    const auto it = m_folderInfo.find(m.account + "\n" + m.folder);
+    return it == m_folderInfo.end() ? m.folder : it->second.first;
+}
+
+bool AppController::showsRecipients() const
+{
+    if (m_view == MailboxView::AllDrafts || m_view == MailboxView::AllSent)
+        return true;
+    if (m_view != MailboxView::Folder)
+        return false;
+    const auto it = m_folderInfo.find(m_accountId + "\n" + m_folder);
+    return it != m_folderInfo.end()
+           && (it->second.second == FolderRole::Sent || it->second.second == FolderRole::Drafts);
+}
+
+std::string AppController::selectionTitle() const
+{
+    switch (m_view) {
+    case MailboxView::AllInboxes: return tr("All Inboxes");
+    case MailboxView::Flagged: return tr("Flagged");
+    case MailboxView::AllDrafts: return tr("All Drafts");
+    case MailboxView::AllSent: return tr("All Sent");
+    case MailboxView::Folder: {
+        const auto it = m_folderInfo.find(m_accountId + "\n" + m_folder);
+        return it == m_folderInfo.end() ? m_folder : it->second.first;
+    }
+    }
+    return {};
+}
+
+std::string AppController::selectionSubtitle() const
+{
+    int unread = 0;
+    for (const MessageRow& m : m_messages)
+        unread += m.unread() ? 1 : 0;
+    std::string counts;
+    if (m_messages.empty())
+        counts = tr("No messages");
+    else if (m_messages.size() == 1)
+        counts = tr("%1 message, %2 unread", {std::to_string(m_messages.size()), std::to_string(unread)});
+    else
+        counts = tr("%1 messages, %2 unread", {std::to_string(m_messages.size()), std::to_string(unread)});
+    if (m_view == MailboxView::Folder && m_accountStore->accounts().size() > 1)
+        return accountLabel(m_accountId) + " \u2013 " + counts;
+    return counts;
 }
 
 } // namespace mail

@@ -1,26 +1,28 @@
-// Panel derecho: lector de mensaje con acciones y adjuntos.
+// Columna derecha estilo Mail de macOS: barra de herramientas (iconos con tooltip + busqueda), encabezado con
+// avatar, remitente, asunto, destinatarios y fecha, y el cuerpo (HTML con WebKit o texto) con sus adjuntos.
 #pragma once
 
 #include <cstdint>
+#include <utility>
 #include <cstdio>
 #include <functional>
 #include <initializer_list>
-#include <optional>
-#include <utility>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 #include "actions.h"
-#include "icon_button.h"
-#include "tr.h"
 #include "app_controller.h"
 #include "base/paths.h"
 #include "core/html.h"
-#include "ui/button.h"
+#include "icon_button.h"
+#include "panes.h"
+#include "tr.h"
 #include "ui/file_chooser.h"
 #include "ui/label.h"
 #include "ui/layout.h"
+#include "ui/search_field.h"
 #include "ui/text_area.h"
 #include "ui/theme.h"
 
@@ -44,7 +46,7 @@ inline std::string humanSize(size_t bytes)
     return buffer;
 }
 
-class Reader : public Column
+class Reader : public Pane
 {
 public:
     static constexpr int kMaxAttachmentButtons = 6;
@@ -56,47 +58,66 @@ public:
         : m_controller(controller)
         , m_actions(actions)
     {
-        setMargins({24, 16, 24, 16});
-        setSpacing(8);
+        // ---- barra de herramientas (como la de Mail: iconos con tooltip, busqueda a la derecha) ----
+        m_toolbar = addChild<Band>();
+        m_read = tool("mail-envelope", tr("Mark as Unread"), [this] { call(m_actions.toggleRead); });
+        tool("mail-compose", tr("New Message"), [this] { call(m_actions.newMessage); }, false);
+        gap();
+        m_reply = tool("mail-reply", tr("Reply"), [this] { call(m_actions.reply); });
+        m_replyAll = tool("mail-reply-all", tr("Reply All"), [this] { call(m_actions.replyAll); });
+        m_forward = tool("mail-forward", tr("Forward"), [this] { call(m_actions.forward); });
+        gap();
+        m_flag = tool("mail-flag", tr("Flag"), [this] { call(m_actions.toggleFlagged); });
+        m_delete = tool("mail-trash", tr("Delete"), [this] { call(m_actions.remove); });
+        m_toolbar->addStretch();
+        m_search = m_toolbar->addChild<SearchField>(tr("Search"));
+        m_search->setLayoutHints({.preferredWidth = 190});
+        m_search->onTextChanged = [this] {
+            if (!m_syncingSearch)
+                m_controller.setSearch(m_search->text());
+        };
 
-        m_subject = addChild<Label>();
-        m_subject->setFontSize(20);
-        m_subject->setWeight(600);
+        // ---- sin mensaje elegido ----
+        m_placeholder = addChild<Label>();
+        m_placeholder->setFontSize(18);
+        m_placeholder->setWeight(600);
+        m_placeholder->setColor(Theme::current().disabledText);
+        m_placeholder->setTextAlignment(Label::TextAlignment::Center);
+        m_placeholder->setVerticallyCentered(true);
+        m_placeholder->setLayoutHints({.fillWidth = true, .fillHeight = true});
+
+        // ---- mensaje elegido ----
+        m_content = addChild<Column>();
+        m_content->setLayoutHints({.fillWidth = true, .fillHeight = true});
+
+        auto* header = m_content->addChild<Row>();
+        header->setMargins({20, 14, 20, 12});
+        header->setSpacing(12);
+        header->setLayoutHints({.fillWidth = true});
+        m_avatar = header->addChild<AvatarView>(40);
+        auto* titles = header->addChild<Column>();
+        titles->setLayoutHints({.fillWidth = true});
+        titles->setSpacing(1);
+        m_from = titles->addChild<Label>();
+        m_from->setFontSize(14);
+        m_from->setWeight(700);
+        m_subject = titles->addChild<Label>();
+        m_subject->setFontSize(13);
         m_subject->setWrap(true);
         m_subject->setLayoutHints({.fillWidth = true});
-
-        m_from = addChild<Label>();
-        m_from->setLayoutHints({.fillWidth = true});
-        m_to = addChild<Label>();
+        m_to = titles->addChild<Label>();
         m_to->setFontSize(12);
         m_to->setColor(Theme::current().disabledText);
         m_to->setLayoutHints({.fillWidth = true});
-        m_date = addChild<Label>();
+        m_date = header->addChild<Label>();
         m_date->setFontSize(12);
         m_date->setColor(Theme::current().disabledText);
-        m_date->setLayoutHints({.fillWidth = true});
+        m_date->setTextAlignment(Label::TextAlignment::Right);
+        m_date->setLayoutHints({.alignment = Alignment::Start});
+        m_content->addChild<HairLine>();
 
-        m_toolbar = addChild<Row>();
-        m_toolbar->setSpacing(8);
-        m_toolbar->setLayoutHints({.fillWidth = true});
-        m_reply = addButton("mail-reply", tr("Reply"), [this] { call(m_actions.reply); });
-        m_replyAll = addButton("mail-reply-all", tr("Reply All"), [this] { call(m_actions.replyAll); });
-        m_forward = addButton("mail-forward", tr("Forward"), [this] { call(m_actions.forward); });
-        m_flag = addButton("mail-flag", tr("Flag"), [this] { call(m_actions.toggleFlagged); }, true);
-        m_read = addButton("mail-envelope", tr("Mark as Unread"), [this] { call(m_actions.toggleRead); }, true);
-        m_delete = addButton("mail-trash", tr("Delete"), [this] { call(m_actions.remove); }, true);
-
-        m_attachments = addChild<Row>();
-        m_attachments->setSpacing(8);
-        m_attachments->setLayoutHints({.fillWidth = true});
-        for (int i = 0; i < kMaxAttachmentButtons; ++i) {
-            auto* button = m_attachments->addChild<IconButton>("mail-download");
-            button->onClicked = [this, i] { chooseSaveLocation(i); };
-            button->setVisible(false);
-            m_attachmentButtons.push_back(button);
-        }
-
-        m_viewBar = addChild<Row>();
+        m_viewBar = m_content->addChild<Row>();
+        m_viewBar->setMargins({20, 8, 20, 0});
         m_viewBar->setSpacing(8);
         m_viewBar->setLayoutHints({.fillWidth = true});
         m_remoteLabel = m_viewBar->addChild<Label>(tr("Remote images were blocked to protect your privacy."));
@@ -117,8 +138,19 @@ public:
         };
         m_viewBar->setVisible(false);
 
+        m_attachments = m_content->addChild<Row>();
+        m_attachments->setMargins({20, 8, 20, 0});
+        m_attachments->setSpacing(8);
+        m_attachments->setLayoutHints({.fillWidth = true});
+        for (int i = 0; i < kMaxAttachmentButtons; ++i) {
+            auto* button = m_attachments->addChild<IconButton>("mail-download");
+            button->onClicked = [this, i] { chooseSaveLocation(i); };
+            button->setVisible(false);
+            m_attachmentButtons.push_back(button);
+        }
+
 #ifdef CUTEFISH_MAIL_WEBKIT
-        m_html = addChild<HtmlView>();
+        m_html = m_content->addChild<HtmlView>();
         m_html->setLayoutHints({.fillWidth = true, .fillHeight = true});
         m_html->onLinkActivated = [this](const std::string& url) {
             if (onOpenLink)
@@ -128,9 +160,10 @@ public:
         m_htmlOk = m_html->isAvailable();
 #endif
 
-        m_body = addChild<TextArea>();
+        m_body = m_content->addChild<TextArea>();
         m_body->setReadOnly(true);
         m_body->setFrameVisible(false);
+        m_body->setPadding({20, 10, 20, 10});
         m_body->setWrapMode(TextArea::WrapMode::WordWrap);
         m_body->setLayoutHints({.fillWidth = true, .fillHeight = true});
 
@@ -139,29 +172,39 @@ public:
 
     void update()
     {
+        // el campo de busqueda refleja el estado del controlador (p. ej. se vacia al cambiar de carpeta)
+        if (m_search->text() != m_controller.searchText()) {
+            m_syncingSearch = true;
+            m_search->setText(m_controller.searchText());
+            m_syncingSearch = false;
+        }
+
         const std::optional<mailcore::MessageRow> row = m_controller.selected();
         const bool has = row.has_value();
-        for (View* v : std::initializer_list<View*>{m_from, m_to, m_date, m_toolbar})
-            v->setVisible(has);
+        for (IconButton* b : {m_read, m_reply, m_replyAll, m_forward, m_flag, m_delete})
+            b->setEnabled(has);
+        m_content->setVisible(has);
+        m_placeholder->setVisible(!has);
 
         if (!has) {
-            m_subject->setText(m_controller.accounts().empty() ? tr("Add an account to get started")
-                                                                : tr("No message selected"));
+            m_placeholder->setText(m_controller.accounts().empty() ? tr("Add an account to get started")
+                                                                     : tr("No Message Selected"));
             m_body->setText({});
-            m_body->setVisible(true);
             showHtml(false);
-            m_viewBar->setVisible(false);
             hideAttachments();
             return;
         }
 
+        const std::string senderName = row->fromName.empty() ? row->fromEmail : row->fromName;
+        m_avatar->setPerson(row->fromName, row->fromEmail);
+        m_from->setText(senderName);
         m_subject->setText(row->subject.empty() ? tr("(no subject)") : row->subject);
-        m_from->setText(tr("From: %1", {row->fromName.empty() ? row->fromEmail : row->fromName + " <" + row->fromEmail + ">"}));
         std::string to = tr("To: %1", {row->toList});
         if (!row->ccList.empty())
             to += "   " + tr("Cc: %1", {row->ccList});
         m_to->setText(to);
         m_date->setText(formatDate(row->date, true));
+
         m_flag->setToolTip(row->flagged() ? tr("Unflag") : tr("Flag"));
         m_flag->setIcon(row->flagged() ? "mail-flag-fill" : "mail-flag"); // el icono refleja el estado
         // el icono muestra la accion disponible: sobre abierto = marcar como leido
@@ -183,6 +226,27 @@ public:
     }
 
 private:
+    // Boton de solo icono con tooltip (como la barra de Mail de macOS).
+    IconButton* tool(const std::string& icon, const std::string& tip, std::function<void()> action, bool /*needsMessage*/ = true)
+    {
+        auto* button = m_toolbar->addChild<IconButton>(icon);
+        button->setToolTip(tip);
+        button->onClicked = std::move(action);
+        return button;
+    }
+
+    void gap()
+    {
+        auto* spacer = m_toolbar->addChild<View>();
+        spacer->setLayoutHints({.preferredWidth = 12});
+    }
+
+    static void call(const std::function<void()>& action)
+    {
+        if (action)
+            action();
+    }
+
     void showHtml(bool visible)
     {
 #ifdef CUTEFISH_MAIL_WEBKIT
@@ -233,23 +297,6 @@ private:
         m_viewBar->setVisible(htmlAvailable);
     }
 
-    // iconOnly: solo icono, con el texto como tooltip (como la barra de Mail de macOS).
-    IconButton* addButton(const std::string& icon, const std::string& text, std::function<void()> action,
-                          bool iconOnly = false)
-    {
-        auto* button = m_toolbar->addChild<IconButton>(icon, iconOnly ? std::string() : text);
-        if (iconOnly)
-            button->setToolTip(text);
-        button->onClicked = std::move(action);
-        return button;
-    }
-
-    static void call(const std::function<void()>& action)
-    {
-        if (action)
-            action();
-    }
-
     void hideAttachments()
     {
         m_attachmentInfo.clear();
@@ -292,17 +339,14 @@ private:
 
     AppController& m_controller;
     Actions& m_actions;
-    Label* m_subject;
-    Label* m_from;
-    Label* m_to;
-    Label* m_date;
-    Row* m_toolbar;
-    IconButton* m_reply;
-    IconButton* m_replyAll;
-    IconButton* m_forward;
-    IconButton* m_flag;
-    IconButton* m_read;
-    IconButton* m_delete;
+    Band* m_toolbar;
+    IconButton *m_read, *m_reply, *m_replyAll, *m_forward, *m_flag, *m_delete;
+    SearchField* m_search;
+    bool m_syncingSearch = false;
+    Label* m_placeholder;
+    Column* m_content;
+    AvatarView* m_avatar;
+    Label *m_from, *m_subject, *m_to, *m_date;
     Row* m_attachments;
     std::vector<IconButton*> m_attachmentButtons;
     std::vector<mailcore::AttachmentInfo> m_attachmentInfo;

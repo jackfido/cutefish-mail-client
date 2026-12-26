@@ -1,204 +1,234 @@
 # Cutefish Mail
 
-Cliente de correo nativo para Cutefish, sobre `cutefish-toolkit` (C++20, Wayland, Skia).
+A native, macOS-style mail client for the **Cutefish** desktop, built on `cutefish-toolkit` (C++20, Wayland, Skia).
+It speaks IMAP, POP3 and SMTP, caches mail in SQLite, stores passwords in the system keyring, shows HTML mail through
+`cutefish-webkit`, and ships in English (default) and Spanish.
 
-## Arquitectura
+> Spanish version: [README.es.md](README.es.md). The [version history](#version-history) at the end lists, in order,
+> what each release added or fixed.
+
+## Contents
+
+1. [Features](#features) · 2. [Architecture](#architecture) · 3. [Building and installing](#building-and-installing)
+4. [Using it](#using-it) · 5. [Testing](#testing) · 6. [Troubleshooting](#troubleshooting)
+7. [Known limitations](#known-limitations) · 8. [Version history](#version-history)
+
+## Features
+
+- **macOS Mail look**: translucent window with a blurred sidebar, sectioned sidebar (Favorites + one section per account),
+  unified mailboxes (All Inboxes, Flagged, All Drafts, All Sent), four-line message rows with previews, avatar header,
+  icon toolbar with tooltips and search.
+- **IMAP and POP3** (SSL/TLS or STARTTLS), **SMTP** with PLAIN/LOGIN negotiated from what the server advertises.
+- Multiple accounts, signatures, attachments, reply / reply all / forward, flags, read/unread, delete-to-trash, search.
+- **HTML mail** rendered with `cutefish-webkit`, sanitized: no JavaScript, no remote content until you allow it, inline images,
+  links never navigate by themselves.
+- Passwords in the keyring (libsecret), never on disk (an explicit, opt-in file fallback exists for desktops without a keyring).
+- English by default, Spanish included; language switch in **Settings…** (Ctrl+,).
+- Diagnostics: connection log, `--debug`, automatic crash stack traces.
+
+## Architecture
 
 ```
-core/   (sin dependencias de UI; se prueba aparte)
-  net        sockets + TLS (OpenSSL), STARTTLS, verificacion de certificado y hostname
-  mime       parseo/construccion RFC 5322/2047/2231, multipart, adjuntos, HTML->texto
-  imap       cliente IMAP: LIST, SELECT, FETCH, STORE, MOVE/COPY, EXPUNGE, APPEND, UTF-7
-  smtp       envio con STARTTLS/TLS, AUTH PLAIN/LOGIN, dot-stuffing
-  database   cache SQLite (carpetas, cabeceras, cuerpos, adjuntos, banderas)
-  account    cuentas (~/.config/cutefish/mail/accounts.conf, modo 0600) + llavero libsecret
-  service    hilo de trabajo: sincronizacion, cuerpo, banderas, borrar, enviar, probar conexion
-src/    (interfaz con cutefish-toolkit)
-  app_controller   une core con la UI
-  mail_app         ventana principal, menu de aplicacion, atajos, ventanas de redaccion
-  sidebar / message_list / reader / compose_window / account_dialog
-tests/  core_test (unitarias + integracion contra un servidor IMAP/SMTP real)
+core/   no UI dependencies; tested on its own
+  net        TCP + TLS sockets (OpenSSL), STARTTLS, certificate and hostname verification, CA-bundle fallbacks
+  mime       RFC 5322/2047/2231 parsing and building, multipart, attachments, HTML→text, previews, UTF-8 sanitizing
+  html       HTML sanitizer for the viewer (CSP, no scripts, remote content blocked, cid: images inlined)
+  imap       IMAP client: LIST, SELECT, FETCH (headers + preview), STORE, MOVE/COPY, EXPUNGE, APPEND, modified UTF-7
+  pop3       POP3 client: CAPA, STLS, UIDL, RETR, DELE
+  smtp       SMTP client: STARTTLS/TLS, AUTH PLAIN/LOGIN, dot-stuffing
+  database   SQLite cache: folders, headers, bodies, previews, attachments, POP3 local mail; cross-account queries
+  account    accounts file (~/.config/cutefish/mail/accounts.conf, mode 0600) + keyring / file secret stores
+  service    worker thread: sync, bodies, flags, delete, send, connection tests (IMAP and POP3 paths)
+  i18n       tr() with English source strings and the Spanish catalog; saved language setting
+  log        diagnostic log + crash handler with stack traces
+src/    UI (cutefish-toolkit)
+  app_controller   glue between core and UI: current view, sidebar entries, refresh across accounts
+  mail_app         window, menus, shortcuts, dialogs, compose windows, link opening, restart prompt
+  sidebar / message_list / reader / panes     the three columns and shared pieces (opaque panes, 52 px bands, avatar)
+  compose_window / account_dialog / settings_dialog / icon_button / glyphs
+  html_view + glib_bridge     WebKit viewer and the GLib↔toolkit event-loop bridge (optional, needs cutefish-webkit)
+tests/  core_test (unit + integration against real IMAP/POP3/SMTP servers), glib_bridge_test
+tools/  check_translations.py, check_glyphs.py
 ```
 
-## Novedades de la v2
+## Building and installing
 
-- **Visor HTML con cutefish-webkit** (opcional, deteccion automatica). El HTML se sanea antes de mostrarlo: sin JavaScript, sin
-  `<script>/<iframe>/<object>/<form>`, sin manejadores `on*`, con una Content-Security-Policy que bloquea todo recurso remoto,
-  imagenes `cid:` incrustadas, sesion web efimera (sin cookies ni cache) y la pagina **nunca navega sola**: un clic en un enlace
-  solo llega a la aplicacion, que abre `http(s)` en el navegador (`xdg-open`, sin shell) o `mailto:` en la redaccion.
-  Las imagenes remotas (rastreadores) estan bloqueadas por mensaje hasta pulsar "Cargar imagenes". Boton para ver como texto.
-- **Diagnostico de conexion**: registro en `~/.local/state/cutefish/mail/mail.log` (sin contrasenas) y `cutefish-mail --debug`
-  para verlo por stderr. Los errores de red/TLS/autenticacion ahora explican la causa y el remedio (puerto/seguridad,
-  certificado, contrasena de aplicacion, OAuth2).
-- **Sin servicio de llavero**: si libsecret no responde o falla, se ofrece (con consentimiento explicito) guardar la contrasena
-  en `~/.config/cutefish/mail/secrets.conf` (0600, **sin cifrar**). libsecret ya no puede congelar la interfaz (limite de 8 s).
-- **SMTP: autenticacion segun lo que anuncia el servidor** (PLAIN o LOGIN). Corrige servidores que solo ofrecen `AUTH LOGIN`,
-  como `smtp.infinitummail.com`, donde la v2 inicial fallaba con "Se perdio la conexion".
-- **Puertos equivocados**: se reconoce un servidor POP3 (995/110) o SMTP donde se esperaba IMAP y se explica; el formulario
-  valida los puertos y ajusta la seguridad al escribir 993/143/465/587.
-- Campos del formulario se recortan (espacios), tiempo de conexion acotado a 10 s, y si OpenSSL no encuentra las CA del
-  sistema se prueban las rutas habituales de Debian, Fedora, openSUSE y Alpine.
-
-## Novedades de la v3
-
-- **POP3 completo** (ademas de IMAP): SSL/TLS (995) y STARTTLS/STLS (110), CAPA, UIDL, RETR, DELE. En el formulario de cuenta
-  se elige "Protocolo". POP3 solo tiene buzon de entrada, asi que **Enviados, Borradores y Papelera son carpetas locales** de
-  esta aplicacion (no se comparten con Thunderbird ni con otros equipos).
-  - "Dejar una copia de los mensajes en el servidor" (activado por defecto, como en Thunderbird). Se recuerda por UIDL lo ya
-    descargado, asi que **nada se descarga dos veces**, ni siquiera lo que borres localmente. Desactivado, cada mensaje se
-    borra del servidor tras guardarse.
-  - Borrar un mensaje lo manda a la Papelera local; borrarlo ahi lo elimina de forma definitiva *solo de esta aplicacion*
-    (con "dejar copia" activo, el servidor no se toca).
-  - Cada sincronizacion descarga como maximo los 500 mensajes nuevos mas recientes; el resto llega en las siguientes.
-  - Sin UIDL en el servidor no se puede dejar copia sin duplicar: se avisa y se sugiere desactivarlo o usar IMAP.
-- **Corregido un cierre inesperado (`std::bad_alloc`) al cambiar de carpeta** (p. ej. Papelera): una accion de clic recargaba la
-  lista y, al hacerlo, destruia el propio callback que se estaba ejecutando, dejando una referencia colgante. Ahora los
-  parametros se pasan por valor y las filas copian su callback antes de invocarlo.
-- Las bases de datos existentes se migran solas (se conservan tus mensajes IMAP).
-
-## Novedades de la v4
-
-- **Cierre por `std::bad_alloc` al abrir Papelera**: la primera correccion (parametros por valor y copia de callbacks) fue
-  insuficiente. Se encontro que la ruta de datos entregaba **UTF-8 invalido** a los widgets de texto (asuntos y remitentes
-  crudos de spam, tipicos de una Papelera). Ahora todo texto de la red y de la cache pasa por `sanitizeUtf8` (bytes
-  invalidos -> U+FFFD, controles fuera) y se acota (`clampUtf8`): asunto 500 B, nombres 200 B, fechas imposibles descartadas,
-  cuerpos de mas de 2 MB truncados al mostrarlos. La cache creada por versiones anteriores tambien se sanea al leerla.
-- **Rastreo automatico de fallos**: si la aplicacion termina por una excepcion o senal fatal, escribe la pila de llamadas
-  (con nombres de funcion) en la terminal y en `~/.local/state/cutefish/mail/mail.log`. Para un fallo reproducible tambien:
-  `gdb -batch -ex run -ex bt --args ./build/cutefish-mail`.
-- **Icono**: buzon con un pecesito, en `data/icons/hicolor` (SVG + PNG de 16 a 512 px), instalado por CMake y enlazado desde el `.desktop`.
-
-## Conectar Gmail, Outlook y otros proveedores
-
-Hoy la aplicacion inicia sesion con **contrasena** (IMAP/POP3 + SMTP). Lo que funciona y lo que no:
-
-| Proveedor | Estado | Como |
-|---|---|---|
-| **Gmail personal** | Funciona | Activa la verificacion en dos pasos, crea una *contrasena de aplicacion* en `myaccount.google.com/apppasswords` y pegala (con o sin espacios) en el campo Contrasena. Servidores: `imap.gmail.com:993` y `smtp.gmail.com:465` (SSL/TLS) o `587` (STARTTLS); el usuario es el correo completo. |
-| Gmail de trabajo/escuela (Workspace) | No | Google no admite contrasenas de aplicacion en estas cuentas: solo OAuth2. |
-| **Outlook.com / Hotmail / Microsoft 365** | No | Microsoft exige OAuth2 para IMAP/SMTP. |
-| **Yahoo, iCloud** | Funciona | Contrasena especifica de aplicacion generada en la configuracion de seguridad de la cuenta. |
-| Cualquier otro IMAP/POP3 (Fastmail, hosting propio...) | Funciona | Contrasena normal o de aplicacion. |
-
-Gmail guarda por si mismo una copia en *Enviados* de lo que sale por su SMTP, por lo que la aplicacion **no** sube una segunda copia
-por IMAP (evita duplicados).
-
-### Para soportar OAuth2 (Gmail de Workspace, Outlook, Hotmail...)
-
-Requiere trabajo de la aplicacion (flujo de autorizacion con PKCE y redireccion local, SASL XOAUTH2 en IMAP/SMTP, renovacion de tokens
-guardados en el llavero) y un identificador de cliente registrado por el usuario o el distribuidor:
-
-- **Google**: proyecto en Google Cloud Console, cliente de tipo "Aplicacion de escritorio", alcance `https://mail.google.com/`
-  (restringido). En modo *Testing* los tokens de renovacion caducan a los 7 dias; para uso personal se publica el proyecto
-  (pantalla de "app no verificada"). Distribuirla a mas de 100 usuarios exige la verificacion de alcance restringido de Google.
-- **Microsoft**: registro de aplicacion en Microsoft Entra, cliente publico (cuentas organizativas y personales), alcances
-  `https://outlook.office.com/IMAP.AccessAsUser.All`, `https://outlook.office.com/SMTP.Send` y `offline_access`.
-  Hay reportes de cuentas nuevas de Outlook.com donde el SMTP sigue rechazando la autenticacion aunque IMAP funcione.
-
-
-## Novedades de la v5
-
-- Idiomas (ingles por defecto + espanol) y menu **Settings...** (ver "Idiomas").
-
-## Iconos y desplazamiento (v6)
-
-- El tema de iconos de Cutefish **no trae los iconos de correo** (responder, reenviar, enviar, adjunto, bandeja, destacado...; solo
-  ~57 simbolicos de acciones). Por eso `src/glyphs.cpp` define un juego propio de 23 glifos de trazo (24x24, estilo SF Symbols) que
-  se tinen con el color del tema (claro, oscuro, deshabilitado, seleccionado) y van dentro del ejecutable: no dependen del tema instalado.
-- `src/icon_button.h`: `IconButton`, un `Button` del toolkit con icono a la izquierda (conserva hover, foco y teclado). El lector usa
-  texto+icono para Responder / Responder a todos / Reenviar, y solo icono con tooltip para Destacar, Marcar leido/no leido y Eliminar.
-  Las carpetas muestran su icono por funcion y la lista marca banderas y adjuntos con iconos.
-- El formulario de cuenta ahora es un "sheet": los campos van en una zona **desplazable** y los botones quedan fijos abajo.
-- `python3 tools/check_glyphs.py` (y la prueba `glyphs` de CTest) falla si el codigo usa un icono que no existe.
-- Para agregar un icono: una linea en `src/glyphs.cpp` (`{"mail-xxx", R"svg(...)svg"}`) con trazos `currentColor` en una rejilla 24x24.
-
-## Idiomas
-
-- **Ingles por defecto**, con espanol incluido. Se cambia en **Mail > Settings... (Ctrl+,) > Language**; la eleccion se guarda en
-  `~/.config/cutefish/mail/settings.conf` y se aplica **al reiniciar** (la aplicacion ofrece reiniciar al momento).
-- Se traduce todo lo visible: menus, botones, formularios, avisos, los mensajes de error de red/TLS/IMAP/POP3/SMTP y el texto que
-  genera "Responder" y "Reenviar" (encabezados y formato de fechas incluidos). El registro de diagnostico (`mail.log`) queda siempre en ingles.
-- `cutefish-mail --lang=es` (o `--lang=en`) fuerza el idioma solo para esa ejecucion, sin tocar los ajustes.
-- **Agregar un idioma**: las cadenas fuente estan en ingles dentro de `tr("...")`. Copia `core/i18n_es.cpp` a `core/i18n_xx.cpp`,
-  traduce, y registralo en `core/i18n.h` (enum `Language`), `core/i18n.cpp` (`spanish()`, `code`, `nativeName`, `available`) y `CMakeLists.txt`.
-  Los marcadores `%1`, `%2` permiten cambiar el orden de las palabras.
-- `python3 tools/check_translations.py` (tambien como prueba de CTest `translations`) falla si algun `tr("...")` del codigo no tiene
-  traduccion o si los marcadores no coinciden.
-- Los nombres internos de las carpetas locales de las cuentas POP3 (`Enviados`, `Borradores`, `Papelera`) son claves de almacenamiento
-  y no cambian; lo que se muestra se traduce por su funcion (Sent, Drafts, Trash).
-
-## Contrasenas
-
-Las contrasenas **nunca** se guardan en disco: van al llavero (libsecret).
-La app se niega a enviar la contrasena por una conexion sin cifrar salvo que
-lo actives expresamente en la cuenta.
-
-## Dependencias
-
-Toolkit de Cutefish compilado e instalado, mas (y `cutefish-webkit` si quieres el visor HTML; `-DCUTEFISH_MAIL_WITH_WEBKIT=ON|OFF|AUTO`): `libssl-dev libsqlite3-dev libsecret-1-dev cmake pkg-config`.
-
-## Compilar
+Requirements: C++20 compiler (tested with GCC 13 and 14), CMake ≥ 3.22, `pkg-config`,
+`libssl-dev libsqlite3-dev libsecret-1-dev`, the Cutefish toolkit built and installed, and optionally `cutefish-webkit`.
 
 ```shell
-# 1) toolkit (una vez)
+# 1) toolkit (once)
 cd cutefish-toolkit && scripts/fetch-skia.sh
 cmake -B build -DCMAKE_INSTALL_PREFIX=$HOME/.local && cmake --build build -j$(nproc)
 cmake --install build
 
-# 2) correo
+# 2) mail
 cd cutefish-mail
-cmake -B build -DCMAKE_PREFIX_PATH=$HOME/.local
+cmake -B build -DCMAKE_PREFIX_PATH=$HOME/.local -DCMAKE_INSTALL_PREFIX=$HOME/.local
 cmake --build build -j$(nproc)
-./build/cutefish-mail          # --dark para tema oscuro
-cmake --install build           # Instalar
+cmake --install build
 ```
 
-Solo la capa core y sus pruebas (sin toolkit):
+`cmake --install` puts the executable in `<prefix>/bin`, the launcher in `<prefix>/share/applications/` and the icons in
+`<prefix>/share/icons/hicolor/`. The `.desktop` file is generated at configure time from `data/cutefish-mail.desktop.in`
+with the **absolute path** of the installed executable, so the launcher works even if `~/.local/bin` is not in `PATH`.
+
+Options: `-DCUTEFISH_MAIL_WITH_WEBKIT=AUTO|ON|OFF` (HTML viewer; AUTO uses `cutefish-webkit` if pkg-config finds it, otherwise
+HTML mail is shown as text), `-DCUTEFISH_MAIL_BUILD_APP=OFF` (build only `core` and its tests, no toolkit needed),
+`-DCUTEFISH_MAIL_BUILD_TESTS=OFF`.
+
+Command line: `cutefish-mail [--dark] [--debug] [--lang=en|es]`.
+
+## Using it
+
+### Accounts and providers
+
+On first start the *Add Account* sheet opens. Typing the email address fills the server settings for well-known providers.
+**Test Connection** checks both the incoming and outgoing servers without saving anything. The form scrolls; the buttons stay
+fixed at the bottom.
+
+| Provider | Status | How |
+|---|---|---|
+| **Gmail (personal)** | Works | Enable 2-Step Verification, create an *app password* at `myaccount.google.com/apppasswords` and paste it (spaces are removed automatically). Servers: `imap.gmail.com:993`, `smtp.gmail.com:465` (SSL/TLS) or `587` (STARTTLS); the username is the full address. |
+| Google Workspace (work/school) | No | Google does not allow app passwords there: OAuth2 only. |
+| **Outlook.com / Hotmail / Microsoft 365** | No | Microsoft requires OAuth2 for IMAP/SMTP. |
+| **Yahoo, iCloud** | Works | App-specific password from the account's security settings. |
+| Any other IMAP/POP3 server (Fastmail, your own hosting…) | Works | Regular or app password. |
+
+Gmail saves its own copy of anything sent through its SMTP into *Sent*, so the client does **not** upload a second copy over IMAP.
+
+**POP3** accounts have a single mailbox on the server, so *Sent*, *Drafts* and *Trash* are local to this application.
+"Leave a copy of messages on the server" is on by default; downloaded messages are remembered by UIDL and are never downloaded
+twice, even if you delete them locally. Each sync downloads at most the 500 newest new messages.
+
+### The window
+
+- **Sidebar** (translucent, resizable): *Favorites* — All Inboxes (with unread count), Flagged, All Drafts, All Sent — followed by one
+  section per account with its folders. The app opens in *All Inboxes*.
+- **Message list**: title and counts ("52 messages, 13 unread") with a refresh button; rows show sender (or recipient in Sent/Drafts),
+  origin ("Inbox – account") in unified views, date, subject, a two-line preview, and flag / attachment icons. Right-click for a menu.
+- **Reader**: toolbar (mark read/unread, new message, reply, reply all, forward, flag, delete, search), then avatar, sender, subject,
+  recipients, date, attachments and the body. HTML mail can be switched to text; remote images load per message on request.
+- Minimum window size is 1120 × 600.
+
+### Languages
+
+English is the default. **Mail ▸ Settings… (Ctrl+,) ▸ Language** switches to Spanish (or back); the choice is stored in
+`~/.config/cutefish/mail/settings.conf` and applied after a restart (the app offers to restart immediately).
+`--lang=es` forces a language for one run. Everything visible is translated, including network errors and the text generated by
+Reply and Forward. The diagnostic log is always in English.
+
+To add a language: copy `core/i18n_es.cpp` to `core/i18n_xx.cpp`, translate it, and register it in `core/i18n.h` (`Language`),
+`core/i18n.cpp` and `CMakeLists.txt`. `%1`, `%2` placeholders allow word-order changes. `tools/check_translations.py` (also the
+`translations` CTest) fails if any `tr("…")` in the code lacks a translation or placeholders differ.
+
+### Icons
+
+Cutefish's icon theme has no mail action icons (no reply, forward, send, attachment, inbox…), so `src/glyphs.cpp` defines 25
+stroke glyphs (24×24, SF-Symbols style) embedded in the executable. The toolkit tints them with the theme colour (light, dark,
+disabled, selected). `IconButton` is a toolkit `Button` with an icon. `tools/check_glyphs.py` fails if code uses an icon that does
+not exist. To add one: a line in `src/glyphs.cpp` with `currentColor` strokes on a 24×24 grid.
+
+### Shortcuts
+
+Ctrl+N new message · F5 refresh · Ctrl+R reply · Ctrl+Shift+R reply all · Ctrl+Shift+F forward · Ctrl+Shift+U read/unread ·
+Ctrl+Shift+L flag · Del delete · Ctrl+, settings · Ctrl+Q quit · Ctrl+Enter send (in the composer).
+
+## Testing
 
 ```shell
 cmake -B build -DCUTEFISH_MAIL_BUILD_APP=OFF && cmake --build build && ctest --test-dir build
 ```
 
-## Configuracion y uso
+CTest runs `core_unit` (MIME, HTML sanitizer, previews, cross-account queries, accounts, secrets, languages, relaunch), `translations`
+and `glyphs`. With `MAILTEST_HOST` set, `core_test` also runs full integration scenarios against real servers (Dovecot IMAP/POP3
+and test SMTP servers): TLS and STARTTLS, **strict certificate verification** (`MAILTEST_STRICT=1`, `SSL_CERT_FILE=<ca.pem>`),
+SMTP servers that only offer `AUTH LOGIN`, POP3 with UIDL de-duplication, and previews delivered with the sync.
+`MAILTEST_LANG=es` repeats everything in Spanish. `glib_bridge_test` (built with the app) checks the GLib event-loop bridge against the
+toolkit's real `EventLoop`. The sources also compile cleanly with GCC 14.
 
-- Primer arranque: se abre **Anadir cuenta**. Al escribir el correo se rellenan los servidores de Gmail/Outlook/iCloud/Yahoo; para otros dominios se propone `imap.dominio` / `smtp.dominio`.
-- **Probar conexion** valida IMAP y SMTP sin guardar nada.
-- Menu **Correo**: anadir cuenta, ajustes de la cuenta actual (servidores, puertos, seguridad, firma, certificados). Menu **Buzon** y **Mensaje**: acciones con atajos.
-- Atajos: Ctrl+N nuevo, F5 actualizar, Ctrl+R responder, Ctrl+Shift+R responder a todos, Ctrl+Shift+F reenviar, Ctrl+Shift+U leido/no leido, Ctrl+Shift+L destacar, Supr eliminar, Ctrl+Enter enviar (en la redaccion).
-- Clic derecho sobre un mensaje: menu contextual.
-- Eliminar manda a la Papelera; desde la Papelera borra definitivamente (con confirmacion).
-- Sincroniza al abrir y cada 3 minutos.
+## Troubleshooting
 
-## Pruebas de integracion
+- **Log**: `~/.local/state/cutefish/mail/mail.log` (protocol and TLS details, never passwords). `--debug` mirrors it to stderr.
+  Connection errors explain the likely cause (wrong port or security type, certificate, app password, OAuth2).
+- **Crashes** write a stack trace (with function names) to the terminal and to the log. Otherwise:
+  `gdb -batch -ex run -ex bt --args ./build/cutefish-mail`.
+- **No keyring service**: the account form offers, with your consent, to keep the password in `~/.config/cutefish/mail/secrets.conf`
+  (mode 0600, **not encrypted**).
+- **WebKit first run**: if the image is upside down start with `CUTEFISH_MAIL_WEB_MIRROR=1`; if the wheel scrolls the wrong way flip
+  the sign of `deltaY` in `HtmlView::scroll`; a white page usually means `bubblewrap`/`xdg-dbus-proxy` are missing.
 
-`core_test` ejecuta, ademas de las unitarias, un recorrido completo si defines
-`MAILTEST_HOST` (IMAP en 11993 TLS y 1143 STARTTLS, SMTP en 2525; cuenta `tester`/`secret`).
-Se verifico con Dovecot 2.3 y un servidor SMTP de prueba.
+## Known limitations
 
-## Pruebas
+- **OAuth2** is not implemented, so Gmail Workspace, Outlook, Hotmail and Microsoft 365 cannot sign in. It would need a flow with PKCE
+  and a loopback redirect, SASL XOAUTH2 for IMAP/SMTP, token refresh stored in the keyring, and a client ID that you register:
+  *Google* — Cloud Console desktop client with the restricted scope `https://mail.google.com/` (in *Testing* mode refresh tokens
+  expire after 7 days; distributing to more than 100 users requires Google's verification); *Microsoft* — Entra public client with
+  `IMAP.AccessAsUser.All`, `SMTP.Send` and `offline_access` (reports exist of new Outlook.com accounts refusing SMTP even with OAuth).
+- No IMAP IDLE (polling every 3 minutes and on refresh), no conversation threading, no contact autocomplete, no draft autosave,
+  no desktop notifications. Forwarding does not include the original attachments. Per folder, the latest 200 headers are fetched
+  (`syncWindow`) and up to 1000 messages are listed.
+- IMAP previews cover the first 4 KB of each message body; messages whose text starts later (large HTML preambles) may have an empty preview.
+- POP3 flags and folders are local; there is no state sync with the server.
+- The UI was checked against the real toolkit headers and its behaviour tested below the UI (controller, services, database) under
+  AddressSanitizer, but the window itself could only be compile-checked outside a Cutefish session.
 
-- `core_test`: MIME, saneado de HTML (con un correo hostil), cuentas, respaldo de contrasenas y, con `MAILTEST_HOST`, el recorrido
-  completo contra IMAP/SMTP reales, **incluida la verificacion estricta de certificados** (`MAILTEST_STRICT=1` y
-  `SSL_CERT_FILE=<ca.pem>`): IMAP TLS + SMTP STARTTLS (587) e IMAP STARTTLS + SMTP TLS (465).
-- `glib_bridge_test`: comprueba contra el `EventLoop` real del toolkit que timeouts, idle, descriptores y fuentes anidadas de
-  GLib se atienden (WebKit lo necesita).
+## Version history
 
-## Primera ejecucion con WebKit: que comprobar
+### v1 — First prototype
+- Three-pane window (sidebar, message list, reader) on `cutefish-toolkit` with sample data, and a CMake project consuming
+  `Cutefish::Toolkit`. (An early Qt/QML proposal was dropped once it became clear the toolkit is C++/Skia, not Qt.) Superseded by v2.
 
-El visor se compilo contra los headers reales de cutefish-webkit pero **no se ha ejecutado** (WebKit tarda ~13 h de CPU en compilarse
-y no hay un escritorio Cutefish donde probarlo). Si algo se ve mal, lo mas probable es:
+### v2 — Real mail backend, HTML and diagnostics
+- New `core` library: TLS sockets (OpenSSL, STARTTLS), MIME parser/builder, IMAP and SMTP clients, SQLite cache, accounts file,
+  libsecret keyring, and a worker-thread service.
+- UI: account dialog (servers, ports, security, signature, connection test), composer window (To/Cc/Bcc, attachments, signature),
+  application menu with shortcuts, context menu, reply / reply all / forward, delete to trash, flags and search.
+- **HTML viewer with `cutefish-webkit`**: sanitized HTML (no scripts, Content-Security-Policy, remote content blocked by default,
+  `cid:` images inlined, links opened externally); GLib event-loop bridge, which WebKit requires.
+- **Diagnostics**: `mail.log`, `--debug`, explanatory errors; opt-in file fallback when there is no keyring (libsecret calls can no
+  longer freeze the UI); form fields trimmed; CA-bundle fallbacks; 10 s connect timeout.
+- **SMTP authentication follows what the server advertises** (fixes servers that only offer `AUTH LOGIN`, e.g. Infinitum);
+  wrong-port detection (POP3/SMTP answering where IMAP was expected) with form validation.
+- Verified against real Dovecot IMAP/SMTP, including strict certificate verification.
 
-1. **Imagen invertida verticalmente**: arranca con `CUTEFISH_MAIL_WEB_MIRROR=1`.
-2. **Rueda del raton al reves**: el sentido se pasa tal cual (convencion Wayland); si esta invertido hay que negar `deltaY` en `HtmlView::scroll`.
-3. **Pantalla blanca**: ejecuta con `--debug` y revisa que existan `bubblewrap` y `xdg-dbus-proxy` y que los espacios de nombres de usuario esten habilitados (requisitos del sandbox de WebKit).
-4. **Copiar texto**: el portapapeles del visor depende de lo que exponga el port; el boton "Ver como texto" siempre permite copiar.
+### v3 — POP3
+- Full **POP3** (SSL/TLS 995, STLS 110; CAPA, UIDL, RETR, DELE) with local Sent/Drafts/Trash, "leave a copy on the server", UIDL
+  de-duplication (nothing downloaded twice, even after local deletion) and at most 500 new messages per sync.
+- Automatic migration of existing databases.
+- First fix attempt for a crash when opening Trash (parameters by value, callback copies) — it turned out to be insufficient (see v4).
 
-## Limitaciones conocidas
+### v4 — Stability and identity
+- **Root cause of the Trash crash (`std::bad_alloc`)**: invalid UTF-8 from spam headers and cached mail reached the toolkit's text
+  widgets. All network and cached text is now sanitized and clamped; old caches are cleaned when read; impossible dates dropped;
+  huge bodies truncated for display.
+- **Automatic crash stack traces** (terminal and log) with function names.
+- **App icon**: a mailbox with a little fish, SVG plus PNG 16–512 in the hicolor theme.
+- Build fixes for stricter compilers: missing `#include`s audited across the whole project and verified with GCC 14.
 
-- **Gmail/Outlook/Yahoo/iCloud**: hoy requieren contrasena de aplicacion. OAuth2 no esta implementado.
-- Sin cutefish-webkit, el HTML se convierte a texto. Con WebKit no hay JavaScript (por diseno) ni seleccion/menu contextual propios en el visor.
-- Sin IMAP IDLE (se hace polling), sin hilos de conversacion, sin autocompletado de contactos, sin borradores automaticos, sin notificaciones de escritorio.
-- Al reenviar no se reenvian los adjuntos originales.
-- POP3: banderas (leido/destacado) y carpetas son locales; no hay sincronizacion de estado con el servidor.
-- Por carpeta se descargan las cabeceras de los ultimos 200 mensajes (configurable por cuenta: `syncWindow`) y se listan hasta 1000.
-- La UI se reviso contra los headers reales del toolkit pero **no se ha ejecutado** en un escritorio Cutefish; espera ajustes de layout.
+### v5 — Languages
+- **English by default, Spanish included**; **Mail ▸ Settings… (Ctrl+,)** to switch; saved in `settings.conf`; restart applies it
+  (the new instance does not inherit the old Wayland connection). `--lang=` for one-off runs.
+- All visible text goes through `tr()` with `%1` placeholders, including network errors and Reply/Forward text; connection-loss
+  detection no longer depends on the language; language-aware date formats.
+- `tools/check_translations.py` and tests run the whole suite in both languages.
+
+### v6 — Icons, scrolling, installer and Gmail
+- **Icons**: 25 custom glyphs (the Cutefish theme has no mail icons), `IconButton`, folder and message icons; icon-only toolbar buttons
+  with tooltips; **X** and **floppy-disk** icons on Cancel/Save; `tools/check_glyphs.py`.
+- **Account form scrolls** (sheet-style: scrolling fields, fixed buttons).
+- **Installer**: `include(GNUInstallDirs)`, and the `.desktop` file is generated with the absolute executable path.
+- **Gmail**: no duplicate copy in *Sent* (Gmail already saves it), app-password spaces removed; provider guide and OAuth2 roadmap.
+
+### v7 — macOS Mail redesign
+- **Translucent window with compositor blur**; only the sidebar shows the blurred backdrop, while the list and the reader are
+  opaque panes. Falls back to an opaque grey sidebar if the compositor offers no blur.
+- **Sectioned sidebar** (*Favorites*, then one section per account) with accent-coloured icons, unread badges and a soft selection;
+  the toolkit's window buttons sit above it.
+- **Unified mailboxes**: All Inboxes (opens by default), Flagged, All Drafts, All Sent.
+- **List**: header with title and "N messages, M unread" (or "Syncing…"); four-line rows with sender, origin ("Inbox – account"), date,
+  subject and a **two-line preview** fetched at sync time (first 4 KB over IMAP, computed locally for POP3); blue selection card,
+  unread dot, flag and attachment icons.
+- **Reader**: icon toolbar with tooltips and search, avatar with initials, "No Message Selected" state.
+- **Refresh syncs every account** (folder list, inbox and the folder being viewed). Database migration adds the `preview` column.
+- Controller tested under AddressSanitizer with unified-view navigation; new tests cover previews and cross-account queries.

@@ -35,6 +35,7 @@ struct ImapHeaderInfo
     uint32_t size = 0;
     int64_t internalDate = 0;
     std::string rawHeaders;
+    std::string partialText; // primeros bytes del cuerpo, para la vista previa
 };
 
 struct SelectInfo

@@ -35,6 +35,7 @@ struct MessageRow
     std::string fromName, fromEmail;
     std::string toList, ccList; // "Nombre <correo>, ..."
     std::string subject;
+    std::string preview; // primeras palabras del cuerpo
     int64_t date = 0;
     std::string messageId, inReplyTo, references;
     int flags = 0;
@@ -83,6 +84,10 @@ public:
 
     std::vector<MessageRow> messages(const std::string& account, const std::string& folder,
                                      const std::string& search, int limit);
+    // Vistas entre cuentas: "All Inboxes", "All Drafts", "All Sent" y "Flagged".
+    std::vector<MessageRow> messagesForRole(FolderRole role, const std::string& search, int limit);
+    std::vector<MessageRow> flaggedMessages(const std::string& search, int limit);
+    int unreadCountForRole(FolderRole role);
     bool message(int64_t id, MessageRow& out);
     void setFlags(int64_t id, int flags);
     void removeMessage(int64_t id);

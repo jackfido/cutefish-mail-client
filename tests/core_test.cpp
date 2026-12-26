@@ -1,5 +1,6 @@
 // Pruebas de la capa core. Las de integracion necesitan un servidor IMAP/SMTP
 // de prueba: define MAILTEST_HOST para activarlas (ver README).
+#include <vector>
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -288,6 +289,60 @@ static void testGmailSpecifics()
     CHECK(!serverKeepsSentCopy(outlook));
 }
 
+static void testPreviewAndUnified()
+{
+    // --- vista previa a partir de un mensaje truncado (solo las primeras lineas del cuerpo)
+    const std::string alt =
+        "From: a@b.c\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=\"B\"\r\n\r\n--B\r\n"
+        "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+        "Hola Ana,=0A=0AMa=C3=B1ana a las 10 en la oficina.\r\n> citado que no debe salir\r\n--B\r\n"
+        "Content-Type: text/html\r\n\r\n<p>otra version</p>"; // sin cierre: truncado a medio camino
+    const std::string preview = makePreview(alt);
+    CHECK(preview == "Hola Ana, Mañana a las 10 en la oficina.");
+    CHECK(preview.find("citado") == std::string::npos);
+    const std::string html = "From: a@b.c\r\nContent-Type: text/html; charset=utf-8\r\n\r\n"
+                             "<style>p{color:red}</style><p>Oferta <b>especial</b></p><p>Solo hoy</p>";
+    CHECK(makePreview(html) == "Oferta especial Solo hoy");
+    CHECK(isValidUtf8(makePreview("From: a@b.c\r\n\r\n\xff\xfe cuerpo crudo\r\n")));
+    CHECK(makePreview("").empty());
+    CHECK(previewFromText(std::string(2000, 'x')).size() <= 243); // acotada, con puntos suspensivos
+
+    // --- vistas entre cuentas ("All Inboxes", "Flagged", ...) y contadores
+    Database db;
+    std::string error;
+    CHECK(db.open(":memory:", error));
+    auto folders = [](const char* inbox, const char* sent, const char* trash) {
+        std::vector<ImapFolder> v(3);
+        v[0].path = inbox; v[0].role = FolderRole::Inbox;
+        v[1].path = sent;  v[1].role = FolderRole::Sent;
+        v[2].path = trash; v[2].role = FolderRole::Trash;
+        return v;
+    };
+    db.replaceFolders("acct1", folders("INBOX", "Sent", "Trash"));
+    db.replaceFolders("acct2", folders("INBOX", "Enviados", "Papelera"));
+    auto mail = [](const std::string& subject, const std::string& body) {
+        return "From: x@y.z\r\nSubject: " + subject + "\r\nDate: Mon, 3 Mar 2025 08:30:00 +0000\r\n\r\n" + body + "\r\n";
+    };
+    const int64_t a1 = db.insertLocalMessage("acct1", "INBOX", mail("uno", "cuerpo uno"), 0, 1000);
+    db.insertLocalMessage("acct1", "INBOX", mail("dos leido", "cuerpo dos"), FlagSeen, 1000);
+    const int64_t b1 = db.insertLocalMessage("acct2", "INBOX", mail("tres", "cuerpo tres"), 0, 1000);
+    db.insertLocalMessage("acct2", "Enviados", mail("enviado", "cuerpo enviado"), FlagSeen, 1000);
+    const int64_t t1 = db.insertLocalMessage("acct2", "Papelera", mail("en papelera", "x"), FlagFlagged, 1000);
+    db.setFlags(a1, FlagFlagged);
+    db.setFlags(b1, FlagFlagged);
+
+    CHECK(db.messagesForRole(FolderRole::Inbox, "", 100).size() == 3);          // las dos bandejas de entrada
+    CHECK(db.messagesForRole(FolderRole::Sent, "", 100).size() == 1);
+    CHECK(db.messagesForRole(FolderRole::Drafts, "", 100).empty());
+    CHECK(db.unreadCountForRole(FolderRole::Inbox) == 2);                        // uno y tres (el segundo esta leido)
+    const auto flagged = db.flaggedMessages("", 100);
+    CHECK(flagged.size() == 2);                                                  // la de la Papelera no cuenta
+    for (const MessageRow& m : flagged) CHECK(m.id != t1);
+    CHECK(db.messagesForRole(FolderRole::Inbox, "cuerpo tres", 100).size() == 1); // busca en la vista previa y el cuerpo
+    CHECK(db.flaggedMessages("zzz", 100).empty());
+    CHECK(db.messagesForRole(FolderRole::Inbox, "", 100)[0].preview.find("cuerpo") != std::string::npos);
+}
+
 static void testAccounts()
 {
     const std::string path = "/tmp/mt/accounts_test.conf";
@@ -467,6 +522,10 @@ static void testIntegration(const std::string& host, uint16_t imapPort, Security
     CHECK(rows[0].subject == "Prueba de envío ñ");
     CHECK(rows[0].fromEmail == "tester@example.com");
     CHECK(rows[0].flags & FlagSeen);
+    // la vista previa llega con la sincronizacion, sin abrir el mensaje (cuerpo en base64, multipart)
+    CHECK(rows[0].preview.find("Hola desde Cutefish Mail.") != std::string::npos);
+    if (rows[0].preview.find("Hola desde Cutefish Mail.") == std::string::npos)
+        std::cout << "  preview IMAP: '" << rows[0].preview << "'\n";
 
     r = pump.call([&](auto done) { service.fetchBody(rows[0].id, done); });
     CHECK(r.first);
@@ -612,6 +671,8 @@ static void testPop3(const std::string& host)
     CHECK(!sent.empty() && !trash.empty() && !inbox.empty());
     auto rows = db.messages(id, inbox, "", 100);
     CHECK(rows.size() == 3);
+    for (const MessageRow& m : rows)
+        CHECK(m.preview.find("Cuerpo de " + m.subject) != std::string::npos); // POP3: vista previa desde el original
     bool allUnread = true;
     for (const MessageRow& m : rows) allUnread = allUnread && m.unread();
     CHECK(allUnread);
@@ -743,6 +804,7 @@ int main(int argc, char** argv)
     testSanitize();
     testI18n();
     testRelaunch();
+    testPreviewAndUnified();
     testAccounts();
     testGmailSpecifics();
     testSecretFallback();

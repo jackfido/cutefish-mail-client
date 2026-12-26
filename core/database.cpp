@@ -76,11 +76,12 @@ void readMessage(Stmt& s, MessageRow& m)
     m.size = uint32_t(s.i(14));
     m.bodyFetched = s.i(15) != 0;
     m.hasAttachments = s.i(16) != 0;
+    m.preview = clampUtf8(s.s(17), 400);
 }
 
 const char* kMessageColumns =
     "id, account, folder, uid, from_name, from_email, to_list, cc_list, subject, date, message_id, "
-    "in_reply_to, refs, flags, size, body_fetched, has_attachments";
+    "in_reply_to, refs, flags, size, body_fetched, has_attachments, preview";
 
 } // namespace
 
@@ -153,6 +154,8 @@ bool Database::open(const std::string& pathIn, std::string& error)
     };
     if (!hasColumn("messages", "server_id"))
         sqlite3_exec(m_db, "ALTER TABLE messages ADD COLUMN server_id TEXT", nullptr, nullptr, nullptr);
+    if (!hasColumn("messages", "preview"))
+        sqlite3_exec(m_db, "ALTER TABLE messages ADD COLUMN preview TEXT", nullptr, nullptr, nullptr);
     if (!hasColumn("messages", "raw"))
         sqlite3_exec(m_db, "ALTER TABLE messages ADD COLUMN raw BLOB", nullptr, nullptr, nullptr);
     sqlite3_exec(m_db,
@@ -246,14 +249,19 @@ void Database::upsertMessage(const std::string& account, const std::string& fold
 {
     const ParsedMessage p = parseHeaders(h.rawHeaders);
     const Address from = p.from.empty() ? Address{} : p.from.front();
+    std::string partial = h.rawHeaders;
+    if (partial.size() < 4 || partial.compare(partial.size() - 4, 4, "\r\n\r\n") != 0)
+        partial += partial.size() >= 2 && partial.compare(partial.size() - 2, 2, "\r\n") == 0 ? "\r\n" : "\r\n\r\n";
+    const std::string preview = h.partialText.empty() ? std::string() : makePreview(partial + h.partialText);
     std::lock_guard lock(m_mutex);
     Stmt s(m_db, "INSERT INTO messages(account,folder,uid,from_name,from_email,to_list,cc_list,subject,date,"
-                 "message_id,in_reply_to,refs,flags,size) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
-                 "ON CONFLICT(account,folder,uid) DO UPDATE SET flags=excluded.flags");
+                 "message_id,in_reply_to,refs,flags,size,preview) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                 "ON CONFLICT(account,folder,uid) DO UPDATE SET flags=excluded.flags, "
+                 "preview=CASE WHEN excluded.preview != '' THEN excluded.preview ELSE messages.preview END");
     s.text(1, account).text(2, folder).integer(3, h.uid).text(4, from.name).text(5, from.email)
         .text(6, joinAddresses(p.to)).text(7, joinAddresses(p.cc)).text(8, p.subject)
         .integer(9, p.date ? p.date : h.internalDate).text(10, p.messageId).text(11, p.inReplyTo)
-        .text(12, p.references).integer(13, h.flags).integer(14, h.size).run();
+        .text(12, p.references).integer(13, h.flags).integer(14, h.size).text(15, preview).run();
 }
 
 std::map<uint32_t, int> Database::uidFlags(const std::string& account, const std::string& folder)
@@ -318,6 +326,90 @@ std::vector<MessageRow> Database::messages(const std::string& account, const std
     return out;
 }
 
+namespace {
+// "id, account, ..." -> "m.id, m.account, ..." para consultas con JOIN.
+std::string prefixedColumns()
+{
+    std::string out = "m.";
+    for (const char* c = kMessageColumns; *c; ++c) {
+        out += *c;
+        if (*c == ',' && c[1] == ' ') {
+            out += ' ';
+            ++c;
+            out += "m.";
+        }
+    }
+    return out;
+}
+
+std::string likePattern(const std::string& search)
+{
+    std::string pattern = "%";
+    for (const char c : search) {
+        if (c == '%' || c == '_' || c == '\\')
+            pattern += '\\';
+        pattern += c;
+    }
+    return pattern + "%";
+}
+
+const char* kSearchClause = " AND (m.subject LIKE ?2 ESCAPE '\\' OR m.from_name LIKE ?2 ESCAPE '\\' OR m.from_email LIKE ?2 "
+                            "ESCAPE '\\' OR m.body_text LIKE ?2 ESCAPE '\\' OR m.preview LIKE ?2 ESCAPE '\\')";
+} // namespace
+
+std::vector<MessageRow> Database::messagesForRole(FolderRole role, const std::string& search, int limit)
+{
+    std::lock_guard lock(m_mutex);
+    std::vector<MessageRow> out;
+    std::string sql = "SELECT " + prefixedColumns()
+                      + " FROM messages m JOIN folders f ON f.account=m.account AND f.path=m.folder WHERE f.role=?1";
+    if (!search.empty())
+        sql += kSearchClause;
+    sql += " ORDER BY m.date DESC, m.uid DESC LIMIT " + std::to_string(limit);
+    Stmt s(m_db, sql.c_str());
+    s.integer(1, int(role));
+    if (!search.empty())
+        s.text(2, likePattern(search));
+    while (s.step()) {
+        MessageRow m;
+        readMessage(s, m);
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+std::vector<MessageRow> Database::flaggedMessages(const std::string& search, int limit)
+{
+    std::lock_guard lock(m_mutex);
+    std::vector<MessageRow> out;
+    // la Papelera no cuenta: lo destacado que se borro ya no esta "destacado" para el usuario
+    std::string sql = "SELECT " + prefixedColumns()
+                      + " FROM messages m LEFT JOIN folders f ON f.account=m.account AND f.path=m.folder "
+                        "WHERE (m.flags & 2) != 0 AND COALESCE(f.role, 0) != ?1";
+    if (!search.empty())
+        sql += kSearchClause;
+    sql += " ORDER BY m.date DESC, m.uid DESC LIMIT " + std::to_string(limit);
+    Stmt s(m_db, sql.c_str());
+    s.integer(1, int(FolderRole::Trash));
+    if (!search.empty())
+        s.text(2, likePattern(search));
+    while (s.step()) {
+        MessageRow m;
+        readMessage(s, m);
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+int Database::unreadCountForRole(FolderRole role)
+{
+    std::lock_guard lock(m_mutex);
+    Stmt s(m_db, "SELECT COUNT(*) FROM messages m JOIN folders f ON f.account=m.account AND f.path=m.folder "
+                 "WHERE f.role=?1 AND (m.flags & 1)=0");
+    s.integer(1, int(role));
+    return s.step() ? int(s.i(0)) : 0;
+}
+
 bool Database::message(int64_t id, MessageRow& out)
 {
     std::lock_guard lock(m_mutex);
@@ -347,8 +439,11 @@ void Database::storeBody(int64_t id, const ParsedMessage& p)
 {
     std::lock_guard lock(m_mutex);
     sqlite3_exec(m_db, "BEGIN", nullptr, nullptr, nullptr);
-    Stmt s(m_db, "UPDATE messages SET body_text=?, body_html=?, body_fetched=1, has_attachments=? WHERE id=?");
-    s.text(1, p.text).text(2, p.html).integer(3, p.attachments.empty() ? 0 : 1).integer(4, id).run();
+    Stmt s(m_db, "UPDATE messages SET body_text=?, body_html=?, body_fetched=1, has_attachments=?, "
+                 "preview=CASE WHEN ? != '' THEN ? ELSE preview END WHERE id=?");
+    const std::string preview = previewFromText(p.text);
+    s.text(1, p.text).text(2, p.html).integer(3, p.attachments.empty() ? 0 : 1).text(4, preview).text(5, preview)
+        .integer(6, id).run();
     Stmt d(m_db, "DELETE FROM attachments WHERE message_id=?");
     d.integer(1, id).run();
     int index = 0;
@@ -382,16 +477,17 @@ int64_t Database::insertLocalMessage(const std::string& account, const std::stri
 {
     const ParsedMessage p = parseHeaders(raw);
     const Address from = p.from.empty() ? Address{} : p.from.front();
+    const std::string preview = makePreview(std::string_view(raw).substr(0, 65536));
     std::lock_guard lock(m_mutex);
     Stmt next(m_db, "SELECT COALESCE(MAX(uid),0)+1 FROM messages WHERE account=?");
     next.text(1, account);
     const int64_t uid = next.step() ? next.i(0) : 1;
     Stmt s(m_db, "INSERT INTO messages(account,folder,uid,from_name,from_email,to_list,cc_list,subject,date,"
-                 "message_id,in_reply_to,refs,flags,size,raw) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+                 "message_id,in_reply_to,refs,flags,size,raw,preview) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
     s.text(1, account).text(2, folder).integer(3, uid).text(4, from.name).text(5, from.email)
         .text(6, joinAddresses(p.to)).text(7, joinAddresses(p.cc)).text(8, p.subject)
         .integer(9, p.date ? p.date : fallbackDate).text(10, p.messageId).text(11, p.inReplyTo)
-        .text(12, p.references).integer(13, flags).integer(14, int64_t(raw.size())).blob(15, raw).run();
+        .text(12, p.references).integer(13, flags).integer(14, int64_t(raw.size())).blob(15, raw).text(16, preview).run();
     return sqlite3_last_insert_rowid(m_db);
 }
 

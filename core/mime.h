@@ -50,6 +50,11 @@ std::string base64Encode(std::string_view data, bool wrapLines);
 std::string base64Decode(std::string_view data);
 std::string htmlToText(std::string_view html);
 
+// Vista previa de una linea para la lista de mensajes (como las dos lineas grises de Mail de macOS).
+std::string previewFromText(std::string_view text, size_t maxBytes = 240);
+// `partialRawMessage`: cabeceras (con Content-Type) + el comienzo del cuerpo; sirve un mensaje truncado.
+std::string makePreview(std::string_view partialRawMessage);
+
 // Cabeceras (sin cuerpo) -> ParsedMessage parcial. Sirve para listas.
 ParsedMessage parseHeaders(std::string_view rawHeaders);
 // Mensaje completo.
