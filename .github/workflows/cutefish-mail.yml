@@ -37,7 +37,7 @@ jobs:
         run: |
           dpkg-buildpackage -us -uc -b
           mkdir -p dist
-          mv ../*.deb dist/
+          mv ../cutefish-mail_*.deb ../cutefish-mail-lite_*.deb dist/
 
       - name: Subir los .deb
         uses: actions/upload-artifact@v4
