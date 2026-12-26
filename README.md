@@ -9,9 +9,15 @@ It speaks IMAP, POP3 and SMTP, caches mail in SQLite, stores passwords in the sy
 
 ## Contents
 
-1. [Features](#features) · 2. [Architecture](#architecture) · 3. [Building and installing](#building-and-installing)
-4. [Using it](#using-it) · 5. [Testing](#testing) · 6. [Troubleshooting](#troubleshooting)
-7. [Known limitations](#known-limitations) · 8. [Version history](#version-history)
+1. [Features](#features) 
+2. [Architecture](#architecture)
+3. [Building and installing](#building-and-installing)
+4. [Using it](#using-it)
+5. [Testing](#testing)
+6. [Troubleshooting](#troubleshooting)
+7. [Known limitations](#known-limitations)
+8. [Version history](#version-history)
+9. [Screenshota](#screenshots)
 
 ## Features
 
@@ -232,3 +238,11 @@ toolkit's real `EventLoop`. The sources also compile cleanly with GCC 14.
 - **Reader**: icon toolbar with tooltips and search, avatar with initials, "No Message Selected" state.
 - **Refresh syncs every account** (folder list, inbox and the folder being viewed). Database migration adds the `preview` column.
 - Controller tested under AddressSanitizer with unified-view navigation; new tests cover previews and cross-account queries.
+
+## Screenshots
+
+<img width="1920" height="1080" alt="Screenshot 2026-12-25 at 20 06 00" src="./screenshots/759383264-c77b797c-1691-4fa5-b79a-5e75a52292e0.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 01 37" src="./screenshots/759385394-e0489de8-2c7a-4a7e-b560-20c619a98a85.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/759387192-3ee37d0f-3c84-481b-b7cb-17a6cfb30ffb.png" />
