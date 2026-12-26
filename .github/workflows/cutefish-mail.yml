@@ -1,0 +1,37 @@
+name: Build Cutefish Mail
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    container:
+      image: debian:13
+
+    steps:
+      - name: Instalar dependencias de compilación
+        run: |
+          apt-get update
+          apt-get install -y \
+            git \
+            g++ \
+            cmake \
+            pkg-config \
+            libssl-dev \
+            libsqlite3-dev \
+            libsecret-1-dev
+
+      - name: Obtener el código
+        uses: actions/checkout@v4
+
+      - name: Compilar e instalar cutefish-mail
+        run: |
+          cmake -B build \
+            -DCMAKE_PREFIX_PATH="$HOME/.local" \
+            -DCMAKE_INSTALL_PREFIX="$HOME/.local"
+          cmake --build build --parallel
+          cmake --install build
