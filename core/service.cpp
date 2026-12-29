@@ -341,6 +341,33 @@ bool MailService::doSyncFolder(ImapClient& client, const Account& account, const
     for (const ImapHeaderInfo& h : headers)
         if (h.uid > last)
             m_db.upsertMessage(account.id, folder, h);
+    
+    // 3) Reparar mensajes guardados sin cabeceras (se veian como "(no subject)").
+    const std::vector<uint32_t> missing = m_db.messagesWithoutHeaders(account.id, folder, 200);
+    if (!missing.empty()) {
+        logLine("imap", "repairing headers of " + std::to_string(missing.size()) + " messages in " + folder);
+        std::string set;
+        for (size_t i = 0; i < missing.size(); ++i)
+            set += (i ? "," : "") + std::to_string(missing[i]);
+        std::vector<ImapHeaderInfo> fixed;
+        if (client.fetchHeaderSet(set, fixed, error)) {
+            for (const ImapHeaderInfo& h : fixed)
+                m_db.upsertMessage(account.id, folder, h);
+        } else {
+            error.clear(); // no es fatal: se reintenta en la proxima sincronizacion
+        }
+        // Si aun quedan, bajar el mensaje completo (limitado para no bloquear el sync).
+        const std::vector<uint32_t> still = m_db.messagesWithoutHeaders(account.id, folder, 20);
+        for (const uint32_t uid : still) {
+            std::string raw, fetchError;
+            if (!client.fetchRaw(uid, raw, fetchError)) {
+                logLine("imap", "repair failed for UID " + std::to_string(uid) + ": " + fetchError);
+                break;
+            }
+            m_db.repairHeadersFromMessage(account.id, folder, uid, raw);
+        }
+    }
+
     return true;
 }
 

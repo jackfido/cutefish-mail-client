@@ -245,6 +245,7 @@ void Database::clearFolder(const std::string& account, const std::string& folder
     s.text(1, account).text(2, folder).run();
 }
 
+/*
 void Database::upsertMessage(const std::string& account, const std::string& folder, const ImapHeaderInfo& h)
 {
     const ParsedMessage p = parseHeaders(h.rawHeaders);
@@ -254,6 +255,45 @@ void Database::upsertMessage(const std::string& account, const std::string& fold
         partial += partial.size() >= 2 && partial.compare(partial.size() - 2, 2, "\r\n") == 0 ? "\r\n" : "\r\n\r\n";
     const std::string preview = h.partialText.empty() ? std::string() : makePreview(partial + h.partialText);
     std::lock_guard lock(m_mutex);
+    Stmt s(m_db, "INSERT INTO messages(account,folder,uid,from_name,from_email,to_list,cc_list,subject,date,"
+                 "message_id,in_reply_to,refs,flags,size,preview) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+                 "ON CONFLICT(account,folder,uid) DO UPDATE SET flags=excluded.flags, "
+                 "preview=CASE WHEN excluded.preview != '' THEN excluded.preview ELSE messages.preview END");
+    s.text(1, account).text(2, folder).integer(3, h.uid).text(4, from.name).text(5, from.email)
+        .text(6, joinAddresses(p.to)).text(7, joinAddresses(p.cc)).text(8, p.subject)
+        .integer(9, p.date ? p.date : h.internalDate).text(10, p.messageId).text(11, p.inReplyTo)
+        .text(12, p.references).integer(13, h.flags).integer(14, h.size).text(15, preview).run();
+}
+*/
+
+void Database::upsertMessage(const std::string& account, const std::string& folder, const ImapHeaderInfo& h)
+{
+    const ParsedMessage p = parseHeaders(h.rawHeaders);
+    const Address from = p.from.empty() ? Address{} : p.from.front();
+    std::string partial = h.rawHeaders;
+    if (partial.size() < 4 || partial.compare(partial.size() - 4, 4, "\r\n\r\n") != 0)
+        partial += partial.size() >= 2 && partial.compare(partial.size() - 2, 2, "\r\n") == 0 ? "\r\n" : "\r\n\r\n";
+    const std::string preview = h.partialText.empty() ? std::string() : makePreview(partial + h.partialText);
+    std::lock_guard lock(m_mutex);
+    // Una fila sin remitente ni asunto quedo rota (versiones anteriores guardaban las
+    // cabeceras en el cuerpo): se reescribe entera con lo que llega ahora.
+    bool broken = false;
+    {
+        Stmt q(m_db, "SELECT 1 FROM messages WHERE account=? AND folder=? AND uid=? "
+                     "AND COALESCE(from_email,'')='' AND COALESCE(subject,'')='' LIMIT 1");
+        q.text(1, account).text(2, folder).integer(3, h.uid);
+        broken = q.step();
+    }
+    if (broken) {
+        Stmt u(m_db, "UPDATE messages SET from_name=?, from_email=?, to_list=?, cc_list=?, subject=?, date=?, "
+                     "message_id=?, in_reply_to=?, refs=?, flags=?, size=?, preview=? "
+                     "WHERE account=? AND folder=? AND uid=?");
+        u.text(1, from.name).text(2, from.email).text(3, joinAddresses(p.to)).text(4, joinAddresses(p.cc))
+            .text(5, p.subject).integer(6, p.date ? p.date : h.internalDate).text(7, p.messageId)
+            .text(8, p.inReplyTo).text(9, p.references).integer(10, h.flags).integer(11, h.size)
+            .text(12, preview).text(13, account).text(14, folder).integer(15, h.uid).run();
+        return;
+    }
     Stmt s(m_db, "INSERT INTO messages(account,folder,uid,from_name,from_email,to_list,cc_list,subject,date,"
                  "message_id,in_reply_to,refs,flags,size,preview) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                  "ON CONFLICT(account,folder,uid) DO UPDATE SET flags=excluded.flags, "
@@ -287,6 +327,38 @@ void Database::removeByUid(const std::string& account, const std::string& folder
     std::lock_guard lock(m_mutex);
     Stmt s(m_db, "DELETE FROM messages WHERE account=? AND folder=? AND uid=?");
     s.text(1, account).text(2, folder).integer(3, uid).run();
+}
+
+std::vector<uint32_t> Database::messagesWithoutHeaders(const std::string& account, const std::string& folder,
+                                                       int limit)
+{
+    std::lock_guard lock(m_mutex);
+    std::vector<uint32_t> out;
+    Stmt s(m_db, ("SELECT uid FROM messages WHERE account=? AND folder=? "
+                 "AND COALESCE(from_email,'')='' AND COALESCE(subject,'')='' "
+                 "ORDER BY uid DESC LIMIT " + std::to_string(limit)).c_str());
+    s.text(1, account).text(2, folder);
+    while (s.step())
+        out.push_back(uint32_t(s.i(0)));
+    return out;
+}
+
+// Ultimo recurso de reparacion: sacar las cabeceras del mensaje completo.
+bool Database::repairHeadersFromMessage(const std::string& account, const std::string& folder, uint32_t uid,
+                                        const std::string& raw)
+{
+    const ParsedMessage p = parseMessage(raw);
+    const Address from = p.from.empty() ? Address{} : p.from.front();
+    if (p.subject.empty() && from.email.empty())
+        return false;
+    const std::string preview = previewFromText(p.text.empty() ? htmlToText(p.html) : p.text);
+    std::lock_guard lock(m_mutex);
+    Stmt s(m_db, "UPDATE messages SET from_name=?, from_email=?, to_list=?, cc_list=?, subject=?, date=?, "
+                 "message_id=?, in_reply_to=?, refs=?, preview=? WHERE account=? AND folder=? AND uid=?");
+    s.text(1, from.name).text(2, from.email).text(3, joinAddresses(p.to)).text(4, joinAddresses(p.cc))
+        .text(5, p.subject).integer(6, p.date).text(7, p.messageId).text(8, p.inReplyTo)
+        .text(9, p.references).text(10, preview).text(11, account).text(12, folder).integer(13, uid).run();
+    return true;
 }
 
 uint32_t Database::maxUid(const std::string& account, const std::string& folder)

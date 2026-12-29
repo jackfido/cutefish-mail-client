@@ -80,6 +80,10 @@ public:
     std::map<uint32_t, int> uidFlags(const std::string& account, const std::string& folder);
     void setFlagsByUid(const std::string& account, const std::string& folder, uint32_t uid, int flags);
     void removeByUid(const std::string& account, const std::string& folder, uint32_t uid);
+    std::vector<uint32_t> messagesWithoutHeaders(const std::string& account, const std::string& folder,
+                                                 int limit = 200);
+    bool repairHeadersFromMessage(const std::string& account, const std::string& folder, uint32_t uid,
+                                  const std::string& raw);
     uint32_t maxUid(const std::string& account, const std::string& folder);
 
     std::vector<MessageRow> messages(const std::string& account, const std::string& folder,

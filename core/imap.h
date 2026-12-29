@@ -67,6 +67,8 @@ public:
 
     // Encabezados de los UIDs [from, to] (to = 0 significa "*").
     bool fetchHeaders(uint32_t fromUid, uint32_t toUid, std::vector<ImapHeaderInfo>& out, std::string& error);
+    bool fetchHeaderSet(const std::string& uidSet, std::vector<ImapHeaderInfo>& out, std::string& error);
+    
     // Cabeceras de los ultimos `count` mensajes de la carpeta seleccionada.
     bool fetchLatestHeaders(uint32_t count, uint32_t exists, std::vector<ImapHeaderInfo>& out, std::string& error);
     // Flags actuales de un rango de UIDs.

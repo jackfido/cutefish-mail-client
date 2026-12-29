@@ -22,3 +22,6 @@ override_dh_auto_install:
 	dh_auto_install --builddirectory=build-lite --destdir=debian/cutefish-mail-lite
 
 override_dh_auto_test:
+
+override_dh_shlibdeps:
+	dh_shlibdeps -Xlibcutefish

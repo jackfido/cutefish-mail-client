@@ -67,6 +67,28 @@ std::string flagsInParens(const std::string& line)
     return end == std::string::npos ? std::string() : line.substr(f + 7, end - f - 7);
 }
 
+// Elementos que se piden en cada sincronizacion de cabeceras.
+constexpr const char* kHeaderItems =
+    "(UID FLAGS INTERNALDATE RFC822.SIZE "
+    "BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES "
+    "MIME-VERSION CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.4096>)";
+
+// Un bloque de cabeceras empieza por "Nombre:" (From:, Received:, Mime-Version:, ...).
+bool looksLikeHeaderBlock(const std::string& text)
+{
+    size_t pos = 0;
+    while (pos < text.size() && (text[pos] == '\r' || text[pos] == '\n'))
+        ++pos;
+    for (size_t i = pos; i < text.size() && i - pos < 78; ++i) {
+        const unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == ':')
+            return i > pos;
+        if (!(std::isalnum(c) || c == '-' || c == '_'))
+            return false;
+    }
+    return false;
+}
+
 } // namespace
 
 // --- UTF-7 modificado ------------------------------------------------------
@@ -451,6 +473,8 @@ bool ImapClient::select(const std::string& folder, SelectInfo& info, std::string
     return true;
 }
 
+/*
+Se sustituye ya que en algunas cuentas gmail agregaba correos sin informacion, solo con el body
 void ImapClient::parseFetchHeaders(const Untagged& u, ImapHeaderInfo& info)
 {
     numberAfter(u.line, "UID", info.uid);
@@ -466,7 +490,87 @@ void ImapClient::parseFetchHeaders(const Untagged& u, ImapHeaderInfo& info)
     if (u.literals.size() > 1)
         info.partialText = u.literals[1];
 }
+*/
 
+void ImapClient::parseFetchHeaders(const Untagged& u, ImapHeaderInfo& info)
+{
+    numberAfter(u.line, "UID", info.uid);
+    numberAfter(u.line, "RFC822.SIZE", info.size);
+    info.flags = parseFlags(flagsInParens(u.line));
+    const size_t internal = u.line.find("INTERNALDATE \"");
+    if (internal != std::string::npos) {
+        const size_t end = u.line.find('"', internal + 14);
+        info.internalDate = parseDate(u.line.substr(internal + 14, end - internal - 14));
+    }
+
+    // En u.line queda un \x01 en el sitio de cada literal y u.literals los guarda en el
+    // orden de llegada. El nombre del elemento que precede a cada \x01 dice que es
+    // (BODY[HEADER.FIELDS ...] o BODY[TEXT]): no se puede suponer el orden del pedido,
+    // porque algunos servidores lo cambian y entonces las cabeceras se guardaban como
+    // cuerpo (el correo aparecia como "(sin asunto)" y sin remitente).
+    std::string headers;
+    std::string text;
+    size_t pos = 0;
+    for (size_t k = 0; k < u.literals.size(); ++k) {
+        const size_t mark = u.line.find('\x01', pos);
+        if (mark == std::string::npos)
+            break;
+        const std::string chunk = upper(u.line.substr(pos, mark - pos));
+        if (chunk.find("HEADER") != std::string::npos)
+            headers = u.literals[k];
+        else if (chunk.find("TEXT") != std::string::npos)
+            text = u.literals[k];
+        pos = mark + 1;
+    }
+    // Si el servidor uso nombres que no reconocemos, volver al orden pedido.
+    if (headers.empty() && text.empty() && !u.literals.empty()) {
+        headers = u.literals[0];
+        if (u.literals.size() > 1)
+            text = u.literals[1];
+    }
+    // Red de seguridad: si el primer literal no es un bloque de cabeceras y el otro si,
+    // estan intercambiados.
+    if (!looksLikeHeaderBlock(headers) && looksLikeHeaderBlock(text)
+        && (text.find("\r\n\r\n") != std::string::npos || text.find("\n\n") != std::string::npos))
+        headers.swap(text);
+    info.rawHeaders = std::move(headers);
+    info.partialText = std::move(text);
+}
+
+bool ImapClient::fetchHeaderSet(const std::string& uidSet, std::vector<ImapHeaderInfo>& out,
+                                std::string& error)
+{
+    Response response;
+    if (!command("UID FETCH " + uidSet + " " + kHeaderItems, response, error))
+        return false;
+    if (!response.ok) {
+        error = tr("FETCH failed: %1", {response.status});
+        return false;
+    }
+    for (const Untagged& u : response.untagged) {
+        if (u.line.find(" FETCH ") == std::string::npos)
+            continue;
+        ImapHeaderInfo info;
+        parseFetchHeaders(u, info);
+        if (!info.uid)
+            continue;
+        if (!looksLikeHeaderBlock(info.rawHeaders))
+            logLine("imap", "UID " + std::to_string(info.uid) + ": FETCH sin cabeceras utilizables ("
+                                + std::to_string(u.literals.size()) + " literales, primero con "
+                                + std::to_string(u.literals.empty() ? 0 : u.literals[0].size()) + " bytes)");
+        out.push_back(std::move(info));
+    }
+    return true;
+}
+
+bool ImapClient::fetchHeaders(uint32_t fromUid, uint32_t toUid, std::vector<ImapHeaderInfo>& out,
+                              std::string& error)
+{
+    return fetchHeaderSet(std::to_string(fromUid) + ":" + (toUid ? std::to_string(toUid) : "*"), out, error);
+}
+
+/*
+Sustituida por el mismo error de correos solo con body
 bool ImapClient::fetchHeaders(uint32_t fromUid, uint32_t toUid, std::vector<ImapHeaderInfo>& out,
                               std::string& error)
 {
@@ -490,6 +594,7 @@ bool ImapClient::fetchHeaders(uint32_t fromUid, uint32_t toUid, std::vector<Imap
     }
     return true;
 }
+*/
 
 bool ImapClient::fetchLatestHeaders(uint32_t count, uint32_t exists, std::vector<ImapHeaderInfo>& out,
                                     std::string& error)
@@ -498,8 +603,13 @@ bool ImapClient::fetchLatestHeaders(uint32_t count, uint32_t exists, std::vector
         return true;
     const uint32_t first = exists > count ? exists - count + 1 : 1;
     Response response;
+    /*
     if (!command("FETCH " + std::to_string(first) + ":" + std::to_string(exists)
                      + " (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO CC REPLY-TO SUBJECT DATE MESSAGE-ID IN-REPLY-TO REFERENCES MIME-VERSION CONTENT-TYPE CONTENT-TRANSFER-ENCODING)] BODY.PEEK[TEXT]<0.4096>)",
+                 response, error))
+        return false;
+    */
+    if (!command("FETCH " + std::to_string(first) + ":" + std::to_string(exists) + " " + kHeaderItems,
                  response, error))
         return false;
     if (!response.ok) {
@@ -636,5 +746,4 @@ bool ImapClient::append(const std::string& folder, const std::string& rawMessage
         error = tr("APPEND failed: %1", {response.status});
     return response.ok;
 }
-
 } // namespace mailcore

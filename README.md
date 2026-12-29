@@ -9,15 +9,16 @@ It speaks IMAP, POP3 and SMTP, caches mail in SQLite, stores passwords in the sy
 
 ## Contents
 
-1. [Features](#features) 
+1. [Features](#features)
 2. [Architecture](#architecture)
-3. [Building and installing](#building-and-installing)
-4. [Using it](#using-it)
-5. [Testing](#testing)
-6. [Troubleshooting](#troubleshooting)
-7. [Known limitations](#known-limitations)
-8. [Version history](#version-history)
-9. [Screenshota](#screenshots)
+3. [Installing](#installing)
+4. [Building from source](#building-from-source)
+5. [Using it](#using-it)
+6. [Testing](#testing)
+7. [Troubleshooting](#troubleshooting)
+8. [Known limitations](#known-limitations)
+9. [Version history](#version-history)
+10. [Screenshots](#screenshots)
 
 ## Features
 
@@ -57,7 +58,37 @@ tests/  core_test (unit + integration against real IMAP/POP3/SMTP servers), glib
 tools/  check_translations.py, check_glyphs.py
 ```
 
-## Building and installing
+## Installing
+
+Cutefish Mail is distributed as Debian packages from the
+[GitHub releases](https://github.com/jackfido/cutefish-mail-client/releases). It targets **Cutefish 1.0**
+(Debian 13 "trixie" base) and runs only under the Cutefish session: the UI is a `cutefish-compositor`
+Wayland client, so other desktops are not supported. There is no Flatpak: a Flatpak sandbox cannot use
+the toolkit installed by the desktop, and bundling half the desktop inside the bundle would add
+nothing for a Cutefish-only application.
+
+Two packages are published per release; pick one (installing one replaces the other):
+
+| Package | HTML mail | Extra dependency |
+|---|---|---|
+| `cutefish-mail_<version>_amd64.deb` | Rendered with `cutefish-webkit`, sanitized | `cutefish-webkit` (installed automatically) |
+| `cutefish-mail-lite_<version>_amd64.deb` | Shown as plain text | none |
+
+```shell
+sudo apt install ./cutefish-mail_0.2.0-2_amd64.deb
+```
+
+`cutefish-toolkit` is already part of the desktop; apt pulls `cutefish-webkit` and the remaining
+libraries from the Cutefish repository. Launch it from the application menu or run `cutefish-mail`.
+To switch variants later, install the other `.deb` the same way.
+
+## Building from source
+
+On Cutefish 1.0 the toolkit (and `cutefish-webkit`) are already installed system-wide: skip step 1 and
+configure mail directly. Step 1 is only needed on other systems or to test an unreleased toolkit.
+
+Toolkit: https://github.com/cutefishos/cutefish-toolkit.git
+Webkit: https://github.com/cutefishos/cutefish-webkit.git
 
 Requirements: C++20 compiler (tested with GCC 13 and 14), CMake ≥ 3.22, `pkg-config`,
 `libssl-dev libsqlite3-dev libsecret-1-dev`, the Cutefish toolkit built and installed, and optionally `cutefish-webkit`.
@@ -84,6 +115,23 @@ HTML mail is shown as text), `-DCUTEFISH_MAIL_BUILD_APP=OFF` (build only `core` 
 `-DCUTEFISH_MAIL_BUILD_TESTS=OFF`.
 
 Command line: `cutefish-mail [--dark] [--debug] [--lang=en|es]`.
+
+### Packaging and releases
+
+`debian/` builds both variants in one pass (`cutefish-mail` with WebKit, `cutefish-mail-lite` without):
+
+```shell
+sudo apt install debhelper
+dpkg-buildpackage -us -uc -b
+```
+
+Dependencies on `cutefish-toolkit` and `cutefish-webkit` are deliberately unversioned: the Cutefish
+repository rebuilds them nightly, and a version pin taken from the build machine would break installs
+on machines updated at a different time.
+
+GitHub Actions (`.github/workflows/cutefish-mail.yml`) builds in a `debian:13` container with the
+Cutefish nightly repository and uploads both `.deb` as artifacts. Pushing a tag `v*` additionally
+publishes them as a GitHub release.
 
 ## Using it
 

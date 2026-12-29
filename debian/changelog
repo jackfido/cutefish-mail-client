@@ -1,3 +1,11 @@
+cutefish-mail (0.2.0-2) unstable; urgency=medium
+
+  * Packaging: dependencias de cutefish-toolkit y cutefish-webkit sin
+    version; los nightly del distro rotan a diario y el pin automatico
+    de shlibdeps rompia la instalacion en equipos actualizados antes.
+
+ -- jackfido <jackfido@users.noreply.github.com>  Sun, 27 Dec 2026 18:00:00 +0000
+
 cutefish-mail (0.2.0-1) unstable; urgency=medium
 
   * Primer release empaquetado: IMAP/POP3/SMTP, cuentas multiples,
