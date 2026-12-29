@@ -755,7 +755,17 @@ std::string previewFromText(std::string_view text, size_t maxBytes)
 std::string makePreview(std::string_view partialRawMessage)
 {
     const ParsedMessage m = parseMessage(partialRawMessage);
-    return previewFromText(m.text.empty() ? htmlToText(m.html) : m.text);
+    if (!m.text.empty()) {
+        // Algunos remitentes envian HTML como text/plain (sin cabecera text/html): si el
+        // cuerpo parece un documento HTML, se limpia para no mostrar etiquetas en la vista previa.
+        const std::string head = lower(std::string(m.text.substr(0, 1024)));
+        if (head.find("<html") != std::string::npos || head.find("<meta") != std::string::npos
+            || head.find("<body") != std::string::npos || head.find("<div") != std::string::npos
+            || head.find("<table") != std::string::npos || head.find("<!doctype") != std::string::npos)
+            return previewFromText(htmlToText(m.text));
+        return previewFromText(m.text);
+    }
+    return previewFromText(htmlToText(m.html));
 }
 
 ParsedMessage parseHeaders(std::string_view rawHeaders)

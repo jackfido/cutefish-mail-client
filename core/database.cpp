@@ -257,6 +257,13 @@ void Database::upsertMessage(const std::string& account, const std::string& fold
     Stmt s(m_db, "INSERT INTO messages(account,folder,uid,from_name,from_email,to_list,cc_list,subject,date,"
                  "message_id,in_reply_to,refs,flags,size,preview) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
                  "ON CONFLICT(account,folder,uid) DO UPDATE SET flags=excluded.flags, "
+                 "from_name=CASE WHEN excluded.from_name != '' THEN excluded.from_name ELSE messages.from_name END, "
+                 "from_email=CASE WHEN excluded.from_email != '' THEN excluded.from_email ELSE messages.from_email END, "
+                 "to_list=CASE WHEN excluded.to_list != '' THEN excluded.to_list ELSE messages.to_list END, "
+                 "cc_list=CASE WHEN excluded.cc_list != '' THEN excluded.cc_list ELSE messages.cc_list END, "
+                 "subject=CASE WHEN excluded.subject != '' THEN excluded.subject ELSE messages.subject END, "
+                 "date=CASE WHEN excluded.date != 0 THEN excluded.date ELSE messages.date END, "
+                 "message_id=CASE WHEN excluded.message_id != '' THEN excluded.message_id ELSE messages.message_id END, "
                  "preview=CASE WHEN excluded.preview != '' THEN excluded.preview ELSE messages.preview END");
     s.text(1, account).text(2, folder).integer(3, h.uid).text(4, from.name).text(5, from.email)
         .text(6, joinAddresses(p.to)).text(7, joinAddresses(p.cc)).text(8, p.subject)

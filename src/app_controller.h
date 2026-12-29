@@ -82,6 +82,9 @@ public:
     void selectView(MailboxView view);
     void selectFolder(std::string account, std::string path);
     void setSearch(std::string text);
+    // Sorting
+    void setSortByDate(bool ascending);
+    void setSortByReadStatus(bool unreadFirst);
     void refresh();
     void openMessage(int64_t id);
     void closeMessage();
@@ -140,6 +143,8 @@ private:
     // cache para las filas de la lista: "cuenta\ncarpeta" -> nombre y funcion
     std::map<std::string, std::pair<std::string, mailcore::FolderRole>> m_folderInfo;
     std::string m_search;
+    bool m_sortByDateAscending = true;
+    bool m_sortByReadStatusFirst = true;
     std::vector<mailcore::MessageRow> m_messages;
     int64_t m_selectedId = 0;
     int m_pending = 0;

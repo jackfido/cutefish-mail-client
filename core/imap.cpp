@@ -461,10 +461,28 @@ void ImapClient::parseFetchHeaders(const Untagged& u, ImapHeaderInfo& info)
         const size_t end = u.line.find('"', internal + 14);
         info.internalDate = parseDate(u.line.substr(internal + 14, end - internal - 14));
     }
-    if (!u.literals.empty())
-        info.rawHeaders = u.literals[0];
-    if (u.literals.size() > 1)
-        info.partialText = u.literals[1];
+    // Asocia cada literal con su etiqueta (el servidor puede devolver BODY[TEXT] antes de
+    // BODY[HEADER.FIELDS], como hace Gmail a veces). El marcador \x01 en la linea indica
+    // donde estaba cada literal; miramos el texto del "item" que lo precede.
+    size_t literalIndex = 0;
+    size_t prevEnd = 0;
+    for (size_t pos = 0; pos < u.line.size() && literalIndex < u.literals.size(); ++pos) {
+        if (u.line[pos] != '\x01')
+            continue;
+        const std::string label = upper(u.line.substr(prevEnd, pos - prevEnd));
+        const std::string& literal = u.literals[literalIndex++];
+        if (label.find("HEADER.FIELDS") != std::string::npos || label.find("RFC822.HEADER") != std::string::npos
+            || label.find("BODY[HEADER") != std::string::npos || label.find("BODY.PEEK[HEADER") != std::string::npos)
+            info.rawHeaders = literal;
+        else if (label.find("BODY[TEXT") != std::string::npos || label.find("BODY.PEEK[TEXT") != std::string::npos
+                 || label.find("RFC822.TEXT") != std::string::npos)
+            info.partialText = literal;
+        else if (info.rawHeaders.empty())
+            info.rawHeaders = literal;
+        else if (info.partialText.empty())
+            info.partialText = literal;
+        prevEnd = pos + 1;
+    }
 }
 
 bool ImapClient::fetchHeaders(uint32_t fromUid, uint32_t toUid, std::vector<ImapHeaderInfo>& out,

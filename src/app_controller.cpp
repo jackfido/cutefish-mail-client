@@ -252,6 +252,62 @@ void AppController::reload()
         onSelectionChanged();
 }
 
+void AppController::applySorting()
+{
+    if (m_messages.empty())
+        return;
+    
+    // First sort by read status if requested
+    if (m_sortByReadStatus) {
+        std::sort(m_messages.begin(), m_messages.end(), [](const MessageRow& a, const MessageRow& b) {
+            bool aUnread = !a.unread();
+            bool bUnread = !b.unread();
+            if (aUnread != bUnread)
+                return aUnread; // unread first
+            return false;
+        });
+    }
+    
+    // Then sort by date
+    if (m_sortByDateAscending) {
+        std::sort(m_messages.begin(), m_messages.end(), [](const MessageRow& a, const MessageRow& b) {
+            return a.date < b.date;
+        });
+    } else {
+        std::sort(m_messages.begin(), m_messages.end(), [](const MessageRow& a, const MessageRow& b) {
+            return a.date > b.date;
+        });
+    }
+}
+
+void AppController::applySorting()
+{
+    if (m_messages.empty())
+        return;
+    
+    // First sort by read status if requested
+    if (m_sortByReadStatus) {
+        std::sort(m_messages.begin(), m_messages.end(), [](const MessageRow& a, const MessageRow& b) {
+            bool aUnread = !a.unread();
+            bool bUnread = !b.unread();
+            if (aUnread != bUnread)
+                return aUnread; // unread first
+            return false;
+        });
+    }
+    
+    // Then sort by date
+    if (m_sortByDateAscending) {
+        std::sort(m_messages.begin(), m_messages.end(), [](const MessageRow& a, const MessageRow& b) {
+            return a.date < b.date;
+        });
+    } else {
+        std::sort(m_messages.begin(), m_messages.end(), [](const MessageRow& a, const MessageRow& b) {
+            return a.date > b.date;
+        });
+    }
+}
+
 void AppController::selectView(MailboxView view)
 {
     if (view == MailboxView::Folder || view == m_view)
@@ -302,6 +358,18 @@ void AppController::selectFolder(std::string account, std::string path)
 void AppController::setSearch(std::string text)
 {
     m_search = std::move(text);
+    reload();
+}
+
+void AppController::setSortByDate(bool ascending)
+{
+    m_sortByDateAscending = ascending;
+    reload();
+}
+
+void AppController::setSortByReadStatus(bool unreadFirst)
+{
+    m_sortByReadStatus = unreadFirst;
     reload();
 }
 
@@ -384,7 +452,9 @@ void AppController::closeMessage()
         onSelectionChanged();
 }
 
-void AppController::toggleRead()
+    // Apply sorting after loading messages
+    applySorting();
+}
 {
     const std::optional<MessageRow> row = selected();
     if (!row)

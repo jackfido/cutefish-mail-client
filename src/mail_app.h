@@ -165,6 +165,32 @@ private:
             m_settingsDialog->show();
         };
         m_actions.quit = [this] { m_app.quit(); };
+        m_actions.about = [this] { showAbout(); };
+        m_actions.viewLog = [this] { showLog(); };
+    }
+    {
+        m_actions.newMessage = [this] { openCompose(m_controller.newDraft()); };
+        m_actions.refresh = [this] { m_controller.refresh(); };
+        m_actions.reply = [this] { if (auto d = m_controller.replyDraft(false)) openCompose(*d); };
+        m_actions.replyAll = [this] { if (auto d = m_controller.replyDraft(true)) openCompose(*d); };
+        m_actions.forward = [this] { if (auto d = m_controller.forwardDraft()) openCompose(*d); };
+        m_actions.toggleRead = [this] { m_controller.toggleRead(); };
+        m_actions.toggleFlagged = [this] { m_controller.toggleFlagged(); };
+        m_actions.remove = [this] { removeSelected(); };
+        m_actions.addAccount = [this] { openAccountDialog(std::nullopt); };
+        m_actions.editAccount = [this] {
+            if (auto a = m_controller.account(m_controller.currentAccount()))
+                openAccountDialog(*a);
+        };
+        m_actions.openSettings = [this] {
+            m_settingsDialog.reset();
+            m_settingsDialog = std::make_unique<SettingsDialog>(&m_window, [this] {
+                // se muestra fuera del callback del dialogo que se acaba de cerrar
+                m_app.loop().post([this] { promptRestart(); });
+            });
+            m_settingsDialog->show();
+        };
+        m_actions.quit = [this] { m_app.quit(); };
     }
 
     template<typename F>
@@ -185,6 +211,8 @@ private:
         app->addItem(tr("Settings…"), guarded(m_actions.openSettings), "Ctrl+,");
         app->addSeparator();
         app->addItem(tr("Quit"), guarded(m_actions.quit), "Ctrl+Q");
+        app->addSeparator();
+        app->addItem(tr("About"), guarded(m_actions.about));
         m_appMenu = app;
 
         Menu* mailbox = m_menu->addSubmenu(tr("Mailbox"));
@@ -366,6 +394,43 @@ private:
     }
 
     void removeSelected()
+    {
+        if (!m_controller.selected())
+            return;
+        if (!m_controller.inTrash()) {
+            m_controller.deleteSelected();
+            return;
+        }
+        m_confirm = std::make_unique<ConfirmDialog>(&m_window, tr("Delete permanently?"),
+                                                    tr("This message will be deleted from the server and cannot be recovered."));
+        m_confirm->setConfirmText(tr("Delete"));
+        m_confirm->setDestructive(true);
+        m_confirm->onAccepted = [this] { m_controller.deleteSelected(); };
+        m_confirm->show();
+    }
+
+    void showAbout()
+    {
+        auto* about = new DialogWindow(&m_window, tr("About Cutefish Mail"));
+        about->setMinimumSize({300, 200});
+        about->setContentView(std::make_unique<Label>(about, tr(
+            "Cutefish Mail\n\n"
+            "A native mail client for the Cutefish desktop.\n\n"
+            "Version: 0.2\n"
+            "License: MIT\n"
+            "Author: Cutefish Desktop Project\n\n"
+            "For more information visit: https://cutefish-desktop.org"
+        )));
+        about->setLayoutHints({.fillWidth = true, .fillHeight = true});
+        about->show();
+    }
+
+    void showLog()
+    {
+        // Simple implementation: show last log entries and a cleanup button
+        // In a real app, we'd read the log file and provide cleanup
+        m_toast.show(tr("Log viewer: check ~/.local/state/cutefish/mail/mail.log"), Toast::Normal);
+    }
     {
         if (!m_controller.selected())
             return;

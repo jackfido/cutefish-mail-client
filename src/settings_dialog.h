@@ -46,6 +46,16 @@ public:
         m_language->setCurrentIndex(current);
         m_language->setLayoutHints({.fillWidth = true});
 
+        // Frequency setting
+        auto* freqRow = addFormRow(this, tr("Check frequency"), 100);
+        freqRow->addChild<Icon>("mail-refresh", 16);
+        std::vector<std::string> freqOptions = {"Every minute", "Every 15 minutes", "Every 30 minutes", "Every hour", "Every 6 hours", "Every 24 hours"};
+        m_frequency = freqRow->addChild<ComboBox>(freqOptions);
+        // Set current frequency - default to every 15 minutes
+        int freqCurrent = 1; // Default to every 15 minutes
+        m_frequency->setCurrentIndex(freqCurrent);
+        m_frequency->setLayoutHints({.fillWidth = true});
+
         auto* note = addChild<Label>(tr("The new language is applied when Mail restarts."));
         note->setFontSize(12);
         note->setWrap(true);
@@ -103,6 +113,7 @@ private:
     std::vector<mailcore::Language> m_languages;
     ComboBox* m_language;
     Label* m_status;
+    ComboBox* m_frequency;
 };
 
 class SettingsDialog

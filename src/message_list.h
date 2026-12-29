@@ -41,6 +41,8 @@ public:
         , m_preview(addChild<Label>())
         , m_flag(addChild<Icon>("mail-flag-fill", 13))
         , m_clip(addChild<Icon>("mail-attach", 13))
+        , m_checkbox(addChild<CheckBox>())
+        , m_checkbox(addChild<CheckBox>())
     {
         m_from->setFontSize(14);
         m_origin->setFontSize(12);
@@ -53,7 +55,59 @@ public:
         m_preview->setMaximumLineCount(2);
     }
 
-    void bind(const mailcore::MessageRow& message, bool selected, bool showRecipient, const std::string& origin)
+    void bind(const mailcore::MessageRow& message, bool selected, bool showRecipient, const std::string& origin,
+          bool multiSelectMode = false, const std::vector<int>& selectedIds = {})
+    {
+        m_selected = selected;
+        m_unread = message.unread();
+        m_hasOrigin = !origin.empty();
+
+        // Checkbox for multi-select
+        if (multiSelectMode) {
+            m_checkbox->setVisible(true);
+            // Find if this message ID is in selectedIds
+            bool isSelected = false;
+            for (int id : selectedIds) {
+                if (id == int(message.id)) {
+                    isSelected = true;
+                    break;
+                }
+            }
+            m_checkbox->setChecked(isSelected);
+            // Position checkbox - we'll handle geometry in layout()
+        } else {
+            m_checkbox->setVisible(false);
+        }
+
+        std::string who;
+        if (showRecipient) {
+            const auto to = mailcore::parseAddressList(message.toList);
+            who = to.empty() ? tr("(no recipient)") : tr("To: %1", {to.front().display()});
+        } else {
+            who = message.fromName.empty() ? message.fromEmail : message.fromName;
+        }
+        m_from->setText(who);
+        m_origin->setText(origin);
+        m_date->setText(formatDate(message.date, false));
+        m_subject->setText(message.subject.empty() ? tr("(no subject)") : message.subject);
+        m_preview->setText(message.preview);
+        m_flag->setVisible(message.flagged());
+        m_clip->setVisible(message.hasAttachments);
+
+        const Theme& theme = Theme::current();
+        const Color main = selected ? theme.highlightedText : theme.text;
+        const Color dim = selected ? theme.highlightedText.withAlpha(0.85) : theme.disabledText;
+        m_from->setColor(main);
+        m_from->setWeight(m_unread ? 700 : 600);
+        m_subject->setColor(main);
+        m_subject->setWeight(m_unread ? 600 : 500);
+        m_origin->setColor(dim);
+        m_date->setColor(dim);
+        m_preview->setColor(dim);
+        m_flag->setColor(selected ? theme.highlightedText : Color::rgb(0xFF9500)); // naranja, como en macOS
+        m_clip->setColor(dim);
+        requestPaint();
+    }
     {
         m_selected = selected;
         m_unread = message.unread();
@@ -98,11 +152,18 @@ protected:
         const double dateWidth = 62;
         const double originWidth = m_hasOrigin ? std::min(150.0, (w - 40) * 0.42) : 0;
         const double right = w - 16;
-        m_date->setGeometry({right - dateWidth, 9, dateWidth, 20});
-        m_origin->setGeometry({right - dateWidth - 6 - originWidth, 9, originWidth, 20});
-        m_from->setGeometry({24, 9, std::max(20.0, right - dateWidth - 6 - originWidth - 6 - 24), 20});
+        
+        // Add checkbox space if in multi-select mode
+        double checkboxWidth = 0;
+        if (m_checkbox->isVisible()) {
+            checkboxWidth = 20;
+        }
+        
+        m_date->setGeometry({right - dateWidth - checkboxWidth, 9, dateWidth, 20});
+        m_origin->setGeometry({right - dateWidth - 6 - originWidth - checkboxWidth, 9, originWidth + checkboxWidth, 20});
+        m_from->setGeometry({24, 9, std::max(20.0, right - dateWidth - 6 - originWidth - checkboxWidth - 6 - 24), 20});
         // los iconos de bandera y adjunto comparten la linea del asunto, a la derecha
-        double iconsRight = right;
+        double iconsRight = right - checkboxWidth;
         if (m_clip->isVisible()) {
             iconsRight -= 15;
             m_clip->setGeometry({iconsRight, 33, 13, 13});
@@ -114,7 +175,7 @@ protected:
             iconsRight -= 4;
         }
         m_subject->setGeometry({24, 30, std::max(20.0, iconsRight - 24), 20});
-        m_preview->setGeometry({24, 50, w - 24 - 16, 34});
+        m_preview->setGeometry({24 + checkboxWidth, 50, w - 24 - 16 - checkboxWidth, 34});
     }
 
     void paint(Painter& painter) override
@@ -158,6 +219,7 @@ private:
     Label* m_preview;
     Icon* m_flag;
     Icon* m_clip;
+    CheckBox* m_checkbox;
     bool m_selected = false;
     bool m_unread = false;
     bool m_hasOrigin = false;
@@ -214,6 +276,7 @@ public:
         m_menu->addItem(tr("Flag / Unflag"), [this] { call(m_actions.toggleFlagged); });
         m_menu->addSeparator();
         m_menu->addItem(tr("Delete"), [this] { call(m_actions.remove); });
+        m_folderMenu = std::make_unique<Menu>();
     }
 
     void update()
@@ -248,8 +311,44 @@ private:
 
     void showContextMenu(PointF windowPosition)
     {
+        if (!m_controller.selected())
+            return;
+        
         if (Window* w = window())
-            m_menu->popup(w, windowPosition);
+        {
+            // Determine if we're in a folder or unified view
+            const std::string account = m_controller.currentAccount();
+            const std::string folder = m_controller.currentFolder();
+            
+            m_folderMenu = std::make_unique<Menu>();
+            
+            if (!folder.empty())
+            {
+                // We're in a specific folder - show folder-specific actions
+                m_folderMenu->addItem(tr("Mark all as Read"), [this] { m_controller.markFolderRead(); });
+                m_folderMenu->addItem(tr("Mark all as Unread"), [this] { m_controller.markFolderUnread(); });
+                m_folderMenu->addSeparator();
+                
+                // Check if it's trash to offer "Empty Trash"
+                if (folder == "Trash" || folder == "trash")
+                {
+                    m_folderMenu->addItem(tr("Empty Trash"), [this] {
+                        m_controller.emptyTrash();
+                    });
+                }
+            }
+            else
+            {
+                // We're in a unified view (All Inboxes, etc.)
+                m_folderMenu->addItem(tr("Mark all as Read in all accounts"), [this] { m_controller.markAllRead(); });
+                m_folderMenu->addItem(tr("Mark all as Unread in all accounts"), [this] { m_controller.markAllUnread(); });
+            }
+            
+            m_folderMenu->addSeparator();
+            m_folderMenu->addItem(tr("Close"), [w] { w->hide(); });
+            
+            m_folderMenu->popup(w, windowPosition);
+        }
     }
 
     AppController& m_controller;
@@ -260,6 +359,7 @@ private:
     ListView* m_list;
     Label* m_empty;
     std::unique_ptr<Menu> m_menu;
+    std::unique_ptr<Menu> m_folderMenu;
     bool m_busy = false;
 };
 
