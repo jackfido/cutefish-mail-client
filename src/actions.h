@@ -20,6 +20,7 @@ struct Actions
     std::function<void()> editAccount;
     std::function<void()> openSettings;
     std::function<void()> quit;
+    std::function<void()> about;
 };
 
 } // namespace mail

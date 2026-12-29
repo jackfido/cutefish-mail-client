@@ -164,6 +164,7 @@ private:
             });
             m_settingsDialog->show();
         };
+        m_actions.about = [this] { openAboutDialog(); };
         m_actions.quit = [this] { m_app.quit(); };
     }
 
@@ -183,6 +184,7 @@ private:
         m_editAccountItem = app->addItem(tr("Current Account Settings…"), guarded(m_actions.editAccount));
         app->addSeparator();
         app->addItem(tr("Settings…"), guarded(m_actions.openSettings), "Ctrl+,");
+        app->addItem(tr("About…"), guarded(m_actions.about)); // nuevo
         app->addSeparator();
         app->addItem(tr("Quit"), guarded(m_actions.quit), "Ctrl+Q");
         m_appMenu = app;
@@ -254,6 +256,32 @@ private:
         for (size_t item : {m_replyItem, m_replyAllItem, m_forwardItem, m_readItem, m_flagItem, m_deleteItem})
             m_messageMenu->setItemEnabled(item, has);
         m_appMenu->setItemEnabled(m_editAccountItem, !m_controller.currentAccount().empty());
+    }
+
+    void openAboutDialog()
+    {
+        // Si ya tenemos la ventana abierta, la mostramos de nuevo
+        // (show() debería traerla al frente si estaba minimizada/ocultada).
+        if (m_aboutDialog) {
+            m_aboutDialog->show();
+            return;
+        }
+
+        m_aboutDialog = std::make_unique<DialogWindow>(&m_window, tr("Acerca de Mail"));
+
+        // Contenido: Column con etiquetas
+        auto* col = m_aboutDialog->setContent<Column>();
+        col->setMargins({20, 10, 20, 10});
+        col->setSpacing(8);
+
+        col->addChild<Label>(tr("Versión %1", {"0.3"}));
+        col->addChild<Label>(tr("Autor: %1", {"Alf Delgado"}));
+        col->addChild<Label>(tr("Correo: %1", {"alfdelgadomtz@gmail.com"}));
+        col->addChild<Label>(tr("Licencia: %1", {"GPL-3.0"}));
+        col->addChild<Label>(tr("Fecha: %1", {__DATE__}));
+        col->addChild<Label>(tr("Componentes: OpenSSL, SQLite3, CutefishToolkit"));
+
+        m_aboutDialog->show();
     }
 
     static std::string percentDecode(const std::string& in)
@@ -395,6 +423,7 @@ private:
     std::vector<std::unique_ptr<ComposeWindow>> m_composers;
     std::unique_ptr<AccountDialog> m_accountDialog;
     std::unique_ptr<SettingsDialog> m_settingsDialog;
+    std::unique_ptr<DialogWindow> m_aboutDialog;
     std::vector<std::string> m_launchArguments;
     std::unique_ptr<ConfirmDialog> m_confirm;
 };
