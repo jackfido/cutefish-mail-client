@@ -19,6 +19,7 @@
 #include "ui/menu.h"
 #include "ui/painter.h"
 #include "ui/theme.h"
+#include "base/signal.h"   // base::Subscription, para Theme::changed()
 #include "ui/view.h"
 
 namespace mail {
@@ -214,11 +215,17 @@ public:
         m_menu->addItem(tr("Flag / Unflag"), [this] { call(m_actions.toggleFlagged); });
         m_menu->addSeparator();
         m_menu->addItem(tr("Delete"), [this] { call(m_actions.remove); });
+
+        // Los Label tienen el color estampado por bind(); al cambiar el tema hay que
+        // volver a enlazarlos para que tomen los colores nuevos (si no, tardan hasta
+        // el siguiente reload).
+        m_themeSub = Theme::changed().connect([this] { update(); });
     }
 
     void update()
     {
         refreshHeader();
+        m_empty->setColor(Theme::current().disabledText);
         m_list->setRowCount(m_controller.messages().size());
         m_list->reload();
         m_empty->setVisible(m_controller.messages().empty());
@@ -243,6 +250,7 @@ private:
     void refreshHeader()
     {
         m_title->setText(m_controller.selectionTitle());
+        m_subtitle->setColor(Theme::current().disabledText);
         m_subtitle->setText(m_busy ? tr("Syncing…") : m_controller.selectionSubtitle());
     }
 
@@ -261,6 +269,7 @@ private:
     Label* m_empty;
     std::unique_ptr<Menu> m_menu;
     bool m_busy = false;
+    base::Subscription m_themeSub;
 };
 
 } // namespace mail
