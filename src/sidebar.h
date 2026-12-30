@@ -2,11 +2,13 @@
 // iconos con el color de acento, fila seleccionada con fondo suave y contador de no leidos a la derecha.
 #pragma once
 
-#include <memory>
-#include <utility>
+#include <algorithm>
 #include <functional>
+#include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app_controller.h"
@@ -30,43 +32,70 @@ class SidebarRowView : public View
 {
 public:
     std::function<void()> onClicked;
+    std::function<void()> onToggleExpanded; // solo lo usa el encabezado de una cuenta
 
     SidebarRowView()
         : m_icon(addChild<Icon>("mail-folder", 16))
         , m_title(addChild<Label>())
         , m_badge(addChild<Label>())
+        , m_expander(addChild<Label>())
     {
         m_title->setVerticallyCentered(true);
         m_badge->setVerticallyCentered(true);
         m_badge->setTextAlignment(Label::TextAlignment::Right);
         m_badge->setFontSize(12);
+
+        m_expander->setFontSize(10);
+        m_expander->setText("+");
+        m_expander->setVerticallyCentered(true);
+        m_expander->setVisible(false);
+    }
+
+    void setExpanded(bool expanded)
+    {
+        m_expanded = expanded;
+        m_expander->setText(expanded ? "-" : "+");
+        requestPaint();
     }
 
     void bind(const SidebarEntry& entry)
     {
         m_header = entry.kind == SidebarEntry::Kind::Header;
+        // El expander solo aplica al encabezado de una cuenta:
+        // no a "Favorites" (account vacio) ni a las carpetas (folder no vacio).
+        m_account = m_header && !entry.account.empty() && entry.folder.empty();
         m_selected = entry.selected && !m_header;
         const Theme& theme = Theme::current();
+
         m_icon->setVisible(!m_header);
         m_badge->setVisible(!m_header);
         m_title->setText(entry.title);
+        m_expander->setVisible(m_account);
+        if (m_account)
+            m_expander->setColor(theme.disabledText);
+
         if (m_header) {
             m_title->setFontSize(11.5);
             m_title->setWeight(600);
             m_title->setColor(theme.disabledText);
         } else {
             m_title->setFontSize(13.5);
-            m_title->setWeight(m_selected ? 600 : 400);
-            m_title->setColor(theme.text);
+            m_title->setWeight(400);
+            m_title->setColor(m_selected ? theme.highlight : theme.text);
             m_icon->setIconName(entry.icon);
-            m_icon->setColor(std::optional<Color>(theme.highlight)); // los iconos de la barra llevan el color de acento
+            m_icon->setColor(std::optional<Color>(theme.highlight));
             m_badge->setText(entry.badge > 0 ? std::to_string(entry.badge) : std::string());
             m_badge->setColor(theme.disabledText);
         }
+        
+        // La geometría depende de si la fila es cabecera de cuenta; el ListView puede reutilizar
+        // la fila sin cambiarle el tamaño, así que aplicamos el layout a mano.
+        layout();
         requestPaint();
     }
 
-    bool acceptsPointer() const override { return !m_header; }
+    // Los encabezados de cuenta tambien reciben clics (para el triangulito).
+    bool acceptsPointer() const override { return !m_header || m_account; }
 
 protected:
     void layout() override
@@ -74,7 +103,12 @@ protected:
         const double w = geometry().width;
         const double h = geometry().height;
         if (m_header) {
-            m_title->setGeometry({18, 8, w - 36, h - 8}); // el texto queda abajo: deja aire sobre la seccion
+            if (m_account) {
+                m_expander->setGeometry({4, 8, 14, h - 8});
+                m_title->setGeometry({20, 8, w - 38, h - 8});
+            } else {
+                m_title->setGeometry({18, 8, w - 36, h - 8});
+            }
             return;
         }
         m_icon->setGeometry({18, (h - 16) / 2, 16, 16});
@@ -90,21 +124,36 @@ protected:
 
     void pointerRelease(const PointerEvent& event) override
     {
+        if (event.button != MouseButton::Left || !localRect().contains(event.position))
+            return;
+
+        if (m_account) {
+            if (m_expander->geometry().contains(event.position)) {
+                const auto action = onToggleExpanded;
+                if (action)
+                    action();
+            }
+            return;
+        }
+        if (m_header)
+            return;
+
         // Copia local: la accion recarga la lista, que reasigna onClicked de esta misma fila y
         // destruiria el closure que se esta ejecutando.
-        if (event.button == MouseButton::Left && localRect().contains(event.position)) {
-            const auto action = onClicked;
-            if (action)
-                action();
-        }
+        const auto action = onClicked;
+        if (action)
+            action();
     }
 
 private:
     Icon* m_icon;
     Label* m_title;
     Label* m_badge;
+    Label* m_expander;
     bool m_header = false;
+    bool m_account = false;
     bool m_selected = false;
+    bool m_expanded = true;
 };
 
 class Sidebar : public Column
@@ -123,10 +172,26 @@ public:
             auto* view = static_cast<SidebarRowView*>(item);
             const SidebarEntry& entry = m_entries[row];
             view->bind(entry);
+            view->onClicked = nullptr;
+            view->onToggleExpanded = nullptr;
+
             if (entry.kind == SidebarEntry::Kind::Header) {
-                view->onClicked = nullptr;
+                // Encabezado de cuenta: triangulito para mostrar/ocultar sus carpetas.
+                if (!entry.account.empty() && entry.folder.empty()) {
+                    std::string account = entry.account;
+                    view->setExpanded(m_collapsed.count(account) == 0);
+                    view->onToggleExpanded = [this, account] {
+                        auto it = m_collapsed.find(account);
+                        if (it == m_collapsed.end())
+                            m_collapsed.insert(account);
+                        else
+                            m_collapsed.erase(it);
+                        update();
+                    };
+                }
                 return;
             }
+
             view->onClicked = [this, kind = entry.view, account = entry.account, folder = entry.folder] {
                 // valores locales: el controlador recarga la lista y destruye este closure durante la llamada
                 std::string a = account, f = folder;
@@ -141,6 +206,32 @@ public:
     void update()
     {
         m_entries = m_controller.sidebarEntries();
+
+        // Si la cabecera de cuenta no trae id, lo tomamos de la primera carpeta que le sigue.
+        // "Favorites" no lo hereda porque las entradas de vista (All Inboxes, etc.) tienen account vacio
+        // y el bucle corta al llegar a la siguiente cabecera.
+        for (size_t i = 0; i < m_entries.size(); ++i) {
+            SidebarEntry& entry = m_entries[i];
+            if (entry.kind != SidebarEntry::Kind::Header || !entry.account.empty())
+                continue;
+            for (size_t j = i + 1; j < m_entries.size(); ++j) {
+                if (m_entries[j].kind == SidebarEntry::Kind::Header)
+                    break;
+                if (!m_entries[j].account.empty()) {
+                    entry.account = m_entries[j].account;
+                    break;
+                }
+            }
+        }
+
+        // Oculta las carpetas de las cuentas colapsadas.
+        m_entries.erase(std::remove_if(m_entries.begin(), m_entries.end(),
+            [this](const SidebarEntry& entry) {
+                if (entry.kind == SidebarEntry::Kind::Header)
+                    return false;
+                return m_collapsed.count(entry.account) > 0;
+            }), m_entries.end());
+
         m_list->setRowCount(m_entries.size());
         m_list->reload();
     }
@@ -149,6 +240,7 @@ private:
     AppController& m_controller;
     ListView* m_list;
     std::vector<SidebarEntry> m_entries;
+    std::set<std::string> m_collapsed; // ids de cuentas colapsadas
 };
 
 // Columna de la barra lateral: sin fondo propio cuando el compositor desenfoca (se ve el escritorio
