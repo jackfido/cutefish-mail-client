@@ -1,14 +1,25 @@
+cutefish-mail (0.11) unstable; urgency=medium
+
+  * Packaging: Se permite contraer y expandir las cuentas de correo, se ajusta el tema 
+  para ser mas parecido al estandar cutefish (color de las letras en la seleccion)
+  Se agrega About
+  Se permite seleccion multiple de correos para marcar como leidos o eliminar
+  Se arregla issue de gmail en el que no se mostraban los detalles de los correos como sender, subject, etc
+
+
+ -- jackfido <alfdelgadomtz@gmail.com>  Sun, 27 Dec 2026 18:00:00 +0000
+
 cutefish-mail (0.2.0-2) unstable; urgency=medium
 
   * Packaging: dependencias de cutefish-toolkit y cutefish-webkit sin
     version; los nightly del distro rotan a diario y el pin automatico
     de shlibdeps rompia la instalacion en equipos actualizados antes.
 
- -- jackfido <jackfido@users.noreply.github.com>  Sun, 27 Dec 2026 18:00:00 +0000
+ -- jackfido <alfdelgadomtz@gmail.com>  Sun, 27 Dec 2026 18:00:00 +0000
 
 cutefish-mail (0.2.0-1) unstable; urgency=medium
 
   * Primer release empaquetado: IMAP/POP3/SMTP, cuentas multiples,
     variantes con y sin visor HTML, ingles y espanol.
 
- -- jackfido <jackfido@users.noreply.github.com>  Sun, 27 Dec 2026 12:00:00 +0000
+ -- jackfido <alfdelgadomtz@gmail.com>  Sun, 27 Dec 2026 12:00:00 +0000

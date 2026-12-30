@@ -156,6 +156,7 @@ private:
     bool m_expanded = true;
 };
 
+// src/sidebar.h — reemplaza la clase Sidebar completa (deja el resto del archivo igual)
 class Sidebar : public Column
 {
 public:
@@ -179,13 +180,11 @@ public:
                 // Encabezado de cuenta: triangulito para mostrar/ocultar sus carpetas.
                 if (!entry.account.empty() && entry.folder.empty()) {
                     std::string account = entry.account;
-                    view->setExpanded(m_collapsed.count(account) == 0);
+                    // m_expanded vacio => cuenta contraida ("+")
+                    view->setExpanded(m_expanded.count(account) > 0);
                     view->onToggleExpanded = [this, account] {
-                        auto it = m_collapsed.find(account);
-                        if (it == m_collapsed.end())
-                            m_collapsed.insert(account);
-                        else
-                            m_collapsed.erase(it);
+                        if (!m_expanded.erase(account))
+                            m_expanded.insert(account);
                         update();
                     };
                 }
@@ -201,6 +200,11 @@ public:
                     m_controller.selectView(kind);
             };
         };
+
+        // Igual que en MessageListPanel: los Label tienen el color estampado por bind();
+        // al cambiar el tema hay que volver a enlazarlos (reload) para que tomen los
+        // colores nuevos al instante y no queden con el color del tema anterior.
+        m_themeSub = Theme::changed().connect([this] { update(); });
     }
 
     void update()
@@ -208,8 +212,6 @@ public:
         m_entries = m_controller.sidebarEntries();
 
         // Si la cabecera de cuenta no trae id, lo tomamos de la primera carpeta que le sigue.
-        // "Favorites" no lo hereda porque las entradas de vista (All Inboxes, etc.) tienen account vacio
-        // y el bucle corta al llegar a la siguiente cabecera.
         for (size_t i = 0; i < m_entries.size(); ++i) {
             SidebarEntry& entry = m_entries[i];
             if (entry.kind != SidebarEntry::Kind::Header || !entry.account.empty())
@@ -224,12 +226,13 @@ public:
             }
         }
 
-        // Oculta las carpetas de las cuentas colapsadas.
+        // Oculta las carpetas de las cuentas que no esten desplegadas.
+        // Las filas de vista (All Inboxes, Flagged...) tienen account vacio y nunca se ocultan.
         m_entries.erase(std::remove_if(m_entries.begin(), m_entries.end(),
             [this](const SidebarEntry& entry) {
-                if (entry.kind == SidebarEntry::Kind::Header)
+                if (entry.kind == SidebarEntry::Kind::Header || entry.account.empty())
                     return false;
-                return m_collapsed.count(entry.account) > 0;
+                return m_expanded.count(entry.account) == 0;
             }), m_entries.end());
 
         m_list->setRowCount(m_entries.size());
@@ -240,7 +243,8 @@ private:
     AppController& m_controller;
     ListView* m_list;
     std::vector<SidebarEntry> m_entries;
-    std::set<std::string> m_collapsed; // ids de cuentas colapsadas
+    std::set<std::string> m_expanded; // ids de cuentas desplegadas; vacio = todas contraidas
+    base::Subscription m_themeSub;
 };
 
 // Columna de la barra lateral: sin fondo propio cuando el compositor desenfoca (se ve el escritorio
