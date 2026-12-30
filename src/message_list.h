@@ -31,7 +31,7 @@ constexpr double kMessageRowHeight = 92;
 class MessageRowView : public View
 {
 public:
-    std::function<void()> onClicked;
+    std::function<void(uint32_t modifiers)> onClicked;
     std::function<void(PointF windowPosition)> onContextMenu;
 
     MessageRowView()
@@ -132,11 +132,8 @@ protected:
     void pointerPress(const PointerEvent& event) override
     {
         if (event.button == MouseButton::Right) {
-            const auto select = onClicked; // copias: las acciones recargan la lista y reasignan estos callbacks
             const auto menu = onContextMenu;
             const PointF at = mapToWindow(event.position);
-            if (select)
-                select();
             if (menu)
                 menu(at);
         }
@@ -147,7 +144,7 @@ protected:
         if (event.button == MouseButton::Left && localRect().contains(event.position)) {
             const auto action = onClicked;
             if (action)
-                action();
+                action(event.modifiers);  // <--- envía el bitmask completo
         }
     }
 
@@ -192,13 +189,32 @@ public:
         m_list->bindItem = [this](View* item, size_t row) {
             auto* view = static_cast<MessageRowView*>(item);
             const mailcore::MessageRow& message = m_controller.messages()[row];
-            const auto selected = m_controller.selected();
             const std::string origin = m_controller.showsOrigin()
                                            ? m_controller.folderLabel(message) + " \u2013 " + m_controller.accountLabel(message.account)
                                            : std::string();
-            view->bind(message, selected && selected->id == message.id, m_controller.showsRecipients(), origin);
-            view->onClicked = [this, id = message.id] { m_controller.openMessage(id); };
-            view->onContextMenu = [this](PointF at) { showContextMenu(at); };
+            view->bind(message, m_controller.isMessageSelected(message.id), m_controller.showsRecipients(), origin);
+            view->onClicked = [this, id = message.id](uint32_t mods) {
+                const bool ctrl  = (mods & 0x00000002) != 0; // Control
+                const bool shift = (mods & 0x00000001) != 0; // Shift
+                if (ctrl) {
+                    m_controller.selectMessage(id, true, false);
+                } else if (shift) {
+                    m_controller.selectMessage(id, false, true);
+                } else {
+                    // clic simple: abre el lector y descarga el cuerpo
+                    m_controller.openMessage(id);
+                }
+                m_list->reload();
+                refreshHeader();
+            };
+            view->onContextMenu = [this, id = message.id](PointF at) {
+                if (!m_controller.isMessageSelected(id)) {
+                    m_controller.selectMessage(id, false, false);
+                    m_list->reload();
+                    refreshHeader();
+                }
+                showContextMenu(at);
+            };
         };
 
         m_empty = addChild<Label>(tr("No messages"));

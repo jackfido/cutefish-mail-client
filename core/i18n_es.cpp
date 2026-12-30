@@ -425,8 +425,10 @@ const Entry kSpanish[] = {
      "tiempo de espera agotado"},
     {"unknown TLS error",
      "error TLS desconocido"},
-     {"About…",
+    {"About…",
      "Acerca de…"},
+    {"%1 selected",
+     "%1 seleccionados" },
 };
 } // namespace
 

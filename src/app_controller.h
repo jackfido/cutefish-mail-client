@@ -16,6 +16,8 @@
 
 namespace mail {
 
+using mailcore::MessageRow;
+
 namespace base = ::cutefish::base;
 
 struct ComposeDraft
@@ -24,6 +26,8 @@ struct ComposeDraft
     std::string to, cc, bcc, subject, body;
     std::string inReplyTo, references;
     std::vector<mailcore::Attachment> attachments;
+    std::vector<MessageRow> selectedMessages() const;
+
 };
 
 // Que muestra la lista de mensajes: una carpeta concreta de una cuenta, o una vista entre cuentas.
@@ -95,6 +99,14 @@ public:
     std::optional<ComposeDraft> forwardDraft() const;
     ComposeDraft newDraft() const;
 
+    // --- seleccion multiple -------------------------------------------------
+    // Ctrl: anade o quita; Shift: rango desde el ancla (la ultima pulsada sin modificador).
+    void selectMessage(int64_t id, bool toggle, bool extend);
+    bool isMessageSelected(int64_t id) const;
+    const std::vector<int64_t>& selectedIds() const { return m_selectedIds; }
+    std::vector<MessageRow> selectedMessages() const;
+    void clearSelection();
+
     // --- cuentas ---------------------------------------------------------------
     // allowFileSecret: el usuario acepto guardar la contrasena en un archivo si no hay llavero.
     // Si el llavero falla y no hay permiso, `error` empieza por "KEYRING:".
@@ -142,6 +154,8 @@ private:
     std::string m_search;
     std::vector<mailcore::MessageRow> m_messages;
     int64_t m_selectedId = 0;
+    std::vector<int64_t> m_selectedIds;
+    int64_t m_anchorId = 0;   // ancla para Shift+clic
     int m_pending = 0;
     int m_timer = -1;
 };

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(cutefish-mail
-    VERSION 0.3
+    VERSION 0.4
     DESCRIPTION "Cliente de correo nativo para Cutefish"
     LANGUAGES CXX
 )

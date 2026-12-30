@@ -237,13 +237,18 @@ void AppController::reload()
                                          : m_db.messages(m_accountId, m_folder, m_search, 1000);
         break;
     }
-    if (m_selectedId) {
-        bool present = false;
-        for (const MessageRow& m : m_messages)
-            present = present || m.id == m_selectedId;
-        if (!present)
-            m_selectedId = 0;
-    }
+    // quita de la seleccion los mensajes que ya no estan en la lista
+    m_selectedIds.erase(std::remove_if(m_selectedIds.begin(), m_selectedIds.end(),
+                                       [this](int64_t id) {
+                                           return std::none_of(m_messages.begin(), m_messages.end(),
+                                                               [id](const MessageRow& m) { return m.id == id; });
+                                       }),
+                        m_selectedIds.end());
+    if (m_selectedId && !isMessageSelected(m_selectedId))
+        m_selectedId = m_selectedIds.empty() ? 0 : m_selectedIds.front();
+    if (!m_anchorId || !isMessageSelected(m_anchorId))
+        m_anchorId = m_selectedIds.empty() ? 0 : m_selectedIds.front();
+    // -------------------------
     if (onFoldersChanged)
         onFoldersChanged();
     if (onMessagesChanged)
@@ -258,6 +263,8 @@ void AppController::selectView(MailboxView view)
         return;
     m_view = view;
     m_selectedId = 0;
+    m_selectedIds.clear();
+    m_anchorId = 0;
     m_search.clear();
     reload();
     if (view == MailboxView::AllDrafts)
@@ -288,6 +295,8 @@ void AppController::selectFolder(std::string account, std::string path)
     m_accountId = account;
     m_folder = path;
     m_selectedId = 0;
+    m_selectedIds.clear();
+    m_anchorId = 0;
     m_search.clear();
     reload();
     m_service->syncFolder(account, path, tracked([this, account, path](bool ok, const std::string& message) {
@@ -342,9 +351,91 @@ void AppController::refreshAccount(std::string account)
     }));
 }
 
+bool AppController::isMessageSelected(int64_t id) const
+{
+    return std::find(m_selectedIds.begin(), m_selectedIds.end(), id) != m_selectedIds.end();
+}
+
+void AppController::clearSelection()
+{
+    if (m_selectedIds.empty() && !m_selectedId)
+        return;
+    m_selectedIds.clear();
+    m_anchorId = 0;
+    m_selectedId = 0;
+    if (onSelectionChanged)
+        onSelectionChanged();
+}
+
+std::vector<MessageRow> AppController::selectedMessages() const
+{
+    std::vector<MessageRow> out;
+    Database& db = const_cast<Database&>(m_db);
+    for (const int64_t id : m_selectedIds) {
+        MessageRow row;
+        if (db.message(id, row))
+            out.push_back(std::move(row));
+    }
+    if (out.empty()) {
+        if (const std::optional<MessageRow> one = selected())
+            out.push_back(*one);
+    }
+    return out;
+}
+
+void AppController::selectMessage(int64_t id, bool toggle, bool extend)
+{
+    // Shift: rango
+    if (extend && m_anchorId) {
+        size_t from = (size_t)-1, to = (size_t)-1;
+        for (size_t i = 0; i < m_messages.size(); ++i) {
+            if (m_messages[i].id == m_anchorId) from = i;
+            if (m_messages[i].id == id) to = i;
+        }
+        if (from != (size_t)-1 && to != (size_t)-1) {
+            if (from > to) std::swap(from, to);
+            m_selectedIds.clear();
+            for (size_t i = from; i <= to; ++i)
+                m_selectedIds.push_back(m_messages[i].id);
+            m_anchorId = id;
+            if (onSelectionChanged)
+                onSelectionChanged();
+            return;
+        }
+    }
+
+    // Ctrl: anade/quita
+    if (toggle) {
+        const auto it = std::find(m_selectedIds.begin(), m_selectedIds.end(), id);
+        if (it == m_selectedIds.end())
+            m_selectedIds.push_back(id);
+        else
+            m_selectedIds.erase(it);
+        m_anchorId = id;
+        if (m_selectedIds.size() == 1)
+            m_selectedId = m_selectedIds.front();
+        else if (!isMessageSelected(m_selectedId))
+            m_selectedId = 0;
+        if (onSelectionChanged)
+            onSelectionChanged();
+        return;
+    }
+
+    // Clic simple: selecciona solo ese
+    m_selectedIds.assign(1, id);
+    m_anchorId = id;
+    m_selectedId = id;
+    if (onSelectionChanged)
+        onSelectionChanged();
+}
+
 void AppController::openMessage(int64_t id)
 {
     m_selectedId = id;
+    if (m_selectedIds.size() != 1 || m_selectedIds.front() != id) {
+        m_selectedIds.assign(1, id);
+        m_anchorId = id;
+    }
     if (onSelectionChanged)
         onSelectionChanged();
     const std::optional<MessageRow> row = selected();
@@ -386,42 +477,59 @@ void AppController::closeMessage()
 
 void AppController::toggleRead()
 {
-    const std::optional<MessageRow> row = selected();
-    if (!row)
+    const std::vector<MessageRow> rows = selectedMessages();
+    if (rows.empty())
         return;
-    m_service->setFlag(row->id, FlagSeen, row->unread(), tracked([this](bool ok, const std::string& message) {
-        if (ok)
-            reload();
-        else
-            report(false, message);
-    }));
+    bool anyUnread = false;
+    for (const MessageRow& row : rows)
+        anyUnread = anyUnread || row.unread();
+    const bool seen = anyUnread;
+    auto remaining = std::make_shared<int>(int(rows.size()));
+    for (const MessageRow& row : rows) {
+        m_service->setFlag(row.id, FlagSeen, seen,
+                           tracked([this, remaining](bool ok, const std::string& message) {
+                               if (!ok) report(false, message);
+                               if (--*remaining == 0) reload();
+                           }));
+    }
 }
 
 void AppController::toggleFlagged()
 {
-    const std::optional<MessageRow> row = selected();
-    if (!row)
+    const std::vector<MessageRow> rows = selectedMessages();
+    if (rows.empty())
         return;
-    m_service->setFlag(row->id, FlagFlagged, !row->flagged(), tracked([this](bool ok, const std::string& message) {
-        if (ok)
-            reload();
-        else
-            report(false, message);
-    }));
+    bool anyUnflagged = false;
+    for (const MessageRow& row : rows)
+        anyUnflagged = anyUnflagged || !row.flagged();
+    const bool flagged = anyUnflagged;
+    auto remaining = std::make_shared<int>(int(rows.size()));
+    for (const MessageRow& row : rows) {
+        m_service->setFlag(row.id, FlagFlagged, flagged,
+                           tracked([this, remaining](bool ok, const std::string& message) {
+                               if (!ok) report(false, message);
+                               if (--*remaining == 0) reload();
+                           }));
+    }
 }
 
 void AppController::deleteSelected()
 {
-    const std::optional<MessageRow> row = selected();
-    if (!row)
+    const std::vector<MessageRow> rows = selectedMessages();
+    if (rows.empty())
         return;
+    m_selectedIds.clear();
+    m_anchorId = 0;
     m_selectedId = 0;
     if (onSelectionChanged)
         onSelectionChanged();
-    m_service->deleteMessage(row->id, tracked([this](bool ok, const std::string& message) {
-        reload();
-        report(ok, ok ? std::string() : message);
-    }));
+    auto remaining = std::make_shared<int>(int(rows.size()));
+    for (const MessageRow& row : rows) {
+        m_service->deleteMessage(row.id, tracked([this, remaining](bool ok, const std::string& message) {
+            if (!ok) report(false, message);
+            if (--*remaining == 0) reload();
+        }));
+    }
 }
 
 void AppController::saveAttachment(int index, std::string path)
@@ -550,6 +658,8 @@ bool AppController::removeAccount(const std::string& id, std::string& error)
         m_accountId = rest.empty() ? std::string() : rest.front().id;
         m_folder = "INBOX";
         m_selectedId = 0;
+        m_selectedIds.clear();
+        m_anchorId = 0;
         m_view = MailboxView::AllInboxes;
     }
     reload();
@@ -665,6 +775,8 @@ std::string AppController::selectionTitle() const
 
 std::string AppController::selectionSubtitle() const
 {
+    if (m_selectedIds.size() > 1)
+        return tr("%1 selected", {std::to_string(m_selectedIds.size())});
     int unread = 0;
     for (const MessageRow& m : m_messages)
         unread += m.unread() ? 1 : 0;
