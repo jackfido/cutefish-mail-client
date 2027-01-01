@@ -90,6 +90,8 @@ variante más adelante, instala el otro `.deb` de la misma forma.
 En Cutefish 1.0 el toolkit (y `cutefish-webkit`) ya están instalados en el sistema: salta el paso 1 y configura
 mail directamente. El paso 1 solo hace falta en otros sistemas o para probar un toolkit no publicado.
 
+Toolkit: https://github.com/cutefishos/cutefish-toolkit.git Webkit: https://github.com/cutefishos/cutefish-webkit.git
+
 Requisitos: compilador C++20 (probado con GCC 13 y 14), CMake ≥ 3.22, `pkg-config`,
 `libssl-dev libsqlite3-dev libsecret-1-dev`, el toolkit de Cutefish compilado e instalado, y opcionalmente `cutefish-webkit`.
 
@@ -317,8 +319,19 @@ eventos GLib contra el `EventLoop` real del toolkit. Las fuentes también compil
 
 ## Capturas de pantalla
 
-<img width="1920" height="1080" alt="Captura de pantalla 2026-12-25 a las 20 06 00" src="./screenshots/759383264-c77b797c-1691-4fa5-b79a-5e75a52292e0.png" />
 
-<img width="1384" height="924" alt="Captura de pantalla 2026-12-25 a las 20 01 37" src="./screenshots/759385394-e0489de8-2c7a-4a7e-b560-20c619a98a85.png" />
+Sin webkit (.deb Version lite)
+<img width="1920" height="1080" alt="Screenshot 2026-12-25 at 20 06 00" src="./screenshots/Sin web kit ligth.png" />
 
-<img width="1384" height="924" alt="Captura de pantalla 2026-12-25 a las 20 02 43" src="./screenshots/759387192-3ee37d0f-3c84-481b-b7cb-17a6cfb30ffb.png" />
+<img width="1920" height="1080" alt="Screenshot 2026-12-25 at 20 06 00" src="./screenshots/Sin web kit dark.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 01 37" src="./screenshots/Sin web kit expandida.png" />
+
+Con webkit
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/Con webkit sin imagenes ligth.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/Con webkit sin imagenes dark.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/Con webkit sin imagenes expandida.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/Con webkit con imagenes cargadas ligth.png" />
