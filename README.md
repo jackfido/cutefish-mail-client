@@ -289,8 +289,18 @@ toolkit's real `EventLoop`. The sources also compile cleanly with GCC 14.
 
 ## Screenshots
 
-<img width="1920" height="1080" alt="Screenshot 2026-12-25 at 20 06 00" src="./screenshots/759383264-c77b797c-1691-4fa5-b79a-5e75a52292e0.png" />
+Without webkit (.deb Lite version)
+<img width="1920" height="1080" alt="Screenshot 2026-12-25 at 20 06 00" src="./screenshots/Sin web kit ligth.png" />
 
-<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 01 37" src="./screenshots/759385394-e0489de8-2c7a-4a7e-b560-20c619a98a85.png" />
+<img width="1920" height="1080" alt="Screenshot 2026-12-25 at 20 06 00" src="./screenshots/Sin web kit dark.png" />
 
-<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/759387192-3ee37d0f-3c84-481b-b7cb-17a6cfb30ffb.png" />
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 01 37" src="./screenshots/Sin web kit expandida.png" />
+
+With webkit
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/Con webkit sin imagenes ligth.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/Con webkit sin imagenes dark.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/Con webkit sin imagenes expandida.png" />
+
+<img width="1384" height="924" alt="Screenshot 2026-12-25 at 20 02 43" src="./screenshots/Con webkit con imagenes cargadas ligth.png" />

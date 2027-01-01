@@ -36,6 +36,8 @@
 #include "ui/window.h"
 #include "ui/window_header.h"
 
+#include "ui/icon_image.h"
+
 namespace mail {
 
 using namespace cutefish::ui;
@@ -260,27 +262,92 @@ private:
 
     void openAboutDialog()
     {
-        // Si ya tenemos la ventana abierta, la mostramos de nuevo
-        // (show() debería traerla al frente si estaba minimizada/ocultada).
-        if (m_aboutDialog) {
-            m_aboutDialog->show();
-            return;
-        }
+        // 1) Destruimos la ventana anterior (si existe) y creamos una nueva.
+        //    Esto soluciona el bug de "no se puede volver a abrir después de cerrar".
+        m_aboutDialog.reset();
+        m_aboutDialog = std::make_unique<DialogWindow>(&m_window, tr("About Mail"));
 
-        m_aboutDialog = std::make_unique<DialogWindow>(&m_window, tr("Acerca de Mail"));
-
-        // Contenido: Column con etiquetas
+        // 2) Contenido: Column con márgenes y separación.
         auto* col = m_aboutDialog->setContent<Column>();
-        col->setMargins({20, 10, 20, 10});
-        col->setSpacing(8);
+        col->setMargins({28, 44, 28, 24});   // 44 arriba: espacio para la "x" de cerrar
+        col->setSpacing(6);
 
-        col->addChild<Label>(tr("Versión %1", {"0.3"}));
-        col->addChild<Label>(tr("Autor: %1", {"Alf Delgado"}));
-        col->addChild<Label>(tr("Correo: %1", {"alfdelgadomtz@gmail.com"}));
-        col->addChild<Label>(tr("Licencia: %1", {"GPL-3.0"}));
-        col->addChild<Label>(tr("Fecha: %1", {__DATE__}));
-        col->addChild<Label>(tr("Componentes: OpenSSL, SQLite3, CutefishToolkit"));
+        // --- 3) Ícono de la aplicación ---
+        // auto* icon = col->addChild<cutefish::ui::IconImage>("cutefish-mail", 64);
+        // Si el nombre del ícono no coincide, puedes usar la ruta absoluta:
+        // auto* icon = col->addChild<cutefish::ui::IconImage>("/usr/share/icons/hicolor/128x128/apps/cutefish-mail.png", 64);
 
+        // --- 4) Título grande: "Mail" / "Correo" en negrita y centrado ---
+        // auto* title = col->addChild<Label>(tr("Mail"));
+        // title->setFontSize(24);
+        // title->setWeight(700);                // negrita (700 = Bold)
+        // title->setTextAlignment(Label::TextAlignment::Center);  // ← FIX: usa Label::TextAlignment::Center
+
+        // --- 5) Subtítulo ---
+        // col->addChild<Label>(tr("Read and send your email."));
+
+        /* --- 6) Datos (versión, autor, licencia, componentes, fecha) ---
+        col->addChild<Label>(tr("Version %1", {"0.11"}));
+        col->addChild<Label>(tr("Author: %1", {"Alf Delgado"}));
+        col->addChild<Label>(tr("Email: %1", {"alfdelgadomtz@gmail.com"}));
+        col->addChild<Label>(tr("License: %1", {"GPL-3.0"}));
+        col->addChild<Label>(tr("Components: OpenSSL, SQLite3, CutefishToolkit"));
+        col->addChild<Label>(tr("Build date: %1", {__DATE__}));*/
+
+        // --- 7) Enlace al repositorio ---
+        //auto* link = col->addChild<cutefish::ui::Label>(https://github.com/jackfido/cutefish-mail-client");
+        // auto* link = col->addChild<cutefish::ui::Label>();
+        // Si quieres que sea clicable, descomenta la línea de abajo:
+        // link->onClicked = [this] { openLink("https://github.com/jackfido/cutefish-mail-client"); };
+        // Label::Span span;
+        // span.text = "https://github.com/jackfido/cutefish-mail-client";
+        // span.underline = true;
+        // span.link = "https://github.com/jackfido/cutefish-mail-client";
+        // link->setTextAlignment(Label::TextAlignment::Center);
+        // link->setSpans({span});
+
+        auto* iconRow = col->addChild<Row>();
+        LayoutHints rowHints;
+        rowHints.fillWidth = true;
+        iconRow->setLayoutHints(rowHints);
+
+        iconRow->addStretch();
+        iconRow->addChild<IconImage>("cutefish-mail", 64);
+        iconRow->addStretch();
+
+        auto* titleRow = col->addChild<Row>();
+        titleRow->setLayoutHints(rowHints);
+
+        titleRow->addStretch();
+        auto* title = titleRow->addChild<Label>(tr("Mail"));
+        title->setFontSize(24);
+        title->setWeight(700);
+        titleRow->addStretch();
+
+        auto* subtitleRow = col->addChild<Row>();
+        subtitleRow->setLayoutHints(rowHints);
+
+        subtitleRow->addStretch();
+        subtitleRow->addChild<Label>(tr("Read and send your email."));
+        subtitleRow->addStretch();
+
+        auto* linkRow = col->addChild<Row>();
+        linkRow->setLayoutHints(rowHints);
+
+        linkRow->addStretch();
+
+        auto* linkLabel = linkRow->addChild<Label>();
+
+        Label::Span span;
+        span.text = "https://github.com/jackfido/cutefish-mail-client";
+        span.underline = true;
+        span.link = "https://github.com/jackfido/cutefish-mail-client";
+
+        linkLabel->setSpans({span});
+
+        linkRow->addStretch();
+        
+        // 8) Mostramos el diálogo
         m_aboutDialog->show();
     }
 

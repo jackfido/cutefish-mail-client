@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(cutefish-mail
-    VERSION 0.11
+    VERSION 0.14
     DESCRIPTION "Cliente de correo nativo para Cutefish"
     LANGUAGES CXX
 )
@@ -122,4 +122,21 @@ if(CUTEFISH_MAIL_BUILD_APP)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/cutefish-mail.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     # icono (buzon con pecesito) en el tema hicolor, todos los tamanos
     install(DIRECTORY data/icons/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+
+    set(CPACK_GENERATOR "DEB")
+    set(CPACK_PACKAGE_NAME "cutefish-mail")
+    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+    set(CPACK_PACKAGE_CONTACT "JAcKFiDo <alfdelgadomtz@gmail.com>")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+        "Cutefish native simple email client"
+    )
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+
+
+    set(CPACK_DEBIAN_PACKAGE_MAINTAINER "JAcKFiDo <alfdelgadomtz@gmail.com>")
+    set(CPACK_DEBIAN_PACKAGE_SECTION "mail")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+
+    include(CPack)
+
 endif()

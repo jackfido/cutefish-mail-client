@@ -1,3 +1,10 @@
+cutefish-mail (0.14) unstable; urgency=medium
+
+  * Packaging: Se cambia el icono
+
+
+ -- jackfido <alfdelgadomtz@gmail.com>  Sun, 27 Dec 2026 18:00:00 +0000
+
 cutefish-mail (0.11) unstable; urgency=medium
 
   * Packaging: Se permite contraer y expandir las cuentas de correo, se ajusta el tema 

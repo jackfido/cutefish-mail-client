@@ -427,6 +427,8 @@ const Entry kSpanish[] = {
      "error TLS desconocido"},
     {"About…",
      "Acerca de…"},
+    {"About Mail",
+     "Acerca de Mail"},
     {"%1 selected",
      "%1 seleccionados" },
 };
