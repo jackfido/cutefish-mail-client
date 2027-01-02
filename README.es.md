@@ -245,12 +245,12 @@ eventos GLib contra el `EventLoop` real del toolkit. Las fuentes también compil
 
 ## Historial de versiones
 
-### v1 — Primer prototipo
+### Primer prototipo
 - Ventana de tres paneles (barra lateral, lista de mensajes, lector) sobre `cutefish-toolkit` con datos de muestra, y un
   proyecto CMake que consume `Cutefish::Toolkit`. (Una propuesta temprana en Qt/QML se descartó al quedar claro que el
   toolkit es C++/Skia, no Qt.) Sustituido por v2.
 
-### v2 — Backend de correo real, HTML y diagnóstico
+### Backend de correo real, HTML y diagnóstico
 - Nueva biblioteca `core`: sockets TLS (OpenSSL, STARTTLS), analizador/constructor MIME, clientes IMAP y SMTP, caché
   SQLite, archivo de cuentas, llavero libsecret y un servicio en hilo trabajador.
 - UI: diálogo de cuenta (servidores, puertos, seguridad, firma, prueba de conexión), ventana de redacción (To/Cc/Bcc,
@@ -266,7 +266,7 @@ eventos GLib contra el `EventLoop` real del toolkit. Las fuentes también compil
   Infinitum); detección de puerto equivocado (POP3/SMTP respondiendo donde se esperaba IMAP) con validación del formulario.
 - Verificado contra Dovecot IMAP/SMTP reales, incluida verificación estricta de certificados.
 
-### v3 — POP3
+### POP3
 - **POP3** completo (SSL/TLS 995, STLS 110; CAPA, UIDL, RETR, DELE) con Enviados/Borradores/Papelera locales, «dejar una
   copia en el servidor», de-duplicación por UIDL (nada se descarga dos veces, ni tras borrarlo localmente) y como máximo
   500 mensajes nuevos por sincronización.
@@ -274,7 +274,7 @@ eventos GLib contra el `EventLoop` real del toolkit. Las fuentes también compil
 - Primer intento de arreglo del fallo al abrir la Papelera (parámetros por valor, copias en callbacks) — resultó
   insuficiente (ver v4).
 
-### v4 — Estabilidad e identidad
+### Estabilidad e identidad
 - **Causa raíz del fallo de la Papelera (`std::bad_alloc`)**: UTF-8 inválido procedente de cabeceras de spam y correo
   cacheado llegaba a los widgets de texto del toolkit. Todo el texto de red y cacheado se sanea y se acota ahora; las
   cachés antiguas se limpian al leerse; se descartan fechas imposibles; los cuerpos enormes se truncan para mostrarlos.
@@ -283,7 +283,7 @@ eventos GLib contra el `EventLoop` real del toolkit. Las fuentes también compil
 - Arreglos de compilación para compiladores más estrictos: `#include`s faltantes auditados en todo el proyecto y
   verificados con GCC 14.
 
-### v5 — Idiomas
+### Idiomas
 - **Inglés predeterminado, español incluido**; **Correo ▸ Configuración… (Ctrl+,)** para cambiar; guardado en
   `settings.conf`; reiniciar lo aplica (la nueva instancia no hereda la conexión Wayland antigua). `--lang=` para
   ejecuciones puntuales.
@@ -291,7 +291,7 @@ eventos GLib contra el `EventLoop` real del toolkit. Las fuentes también compil
   la detección de pérdida de conexión ya no depende del idioma; formatos de fecha según idioma.
 - `tools/check_translations.py` y las pruebas ejecutan toda la suite en ambos idiomas.
 
-### v6 — Iconos, scroll, instalador y Gmail
+### Iconos, scroll, instalador y Gmail
 - **Iconos**: 25 glifos propios (el tema de Cutefish no tiene iconos de correo), `IconButton`, iconos de carpetas y
   mensajes; botones de barra solo-icono con tooltips; iconos **X** y **disquete** en Cancelar/Guardar;
   `tools/check_glyphs.py`.
@@ -300,7 +300,7 @@ eventos GLib contra el `EventLoop` real del toolkit. Las fuentes también compil
 - **Gmail**: sin copia duplicada en *Enviados* (Gmail ya la guarda), espacios de la contraseña de aplicación eliminados;
   guía de proveedores y hoja de ruta de OAuth2.
 
-### v7 — Rediseño estilo Mail de macOS
+### Rediseño estilo Mail de macOS
 - **Ventana translúcida con desenfoque del compositor**; solo la barra lateral muestra el fondo desenfocado, mientras
   lista y lector son paneles opacos. Cae a una barra lateral gris opaca si el compositor no ofrece desenfoque.
 - **Barra lateral por secciones** (*Favoritos*, luego una sección por cuenta) con iconos en color de acento, distintivos

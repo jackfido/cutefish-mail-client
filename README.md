@@ -229,11 +229,11 @@ toolkit's real `EventLoop`. The sources also compile cleanly with GCC 14.
 
 ## Version history
 
-### v1 — First prototype
+### First prototype
 - Three-pane window (sidebar, message list, reader) on `cutefish-toolkit` with sample data, and a CMake project consuming
   `Cutefish::Toolkit`. (An early Qt/QML proposal was dropped once it became clear the toolkit is C++/Skia, not Qt.) Superseded by v2.
 
-### v2 — Real mail backend, HTML and diagnostics
+### Real mail backend, HTML and diagnostics
 - New `core` library: TLS sockets (OpenSSL, STARTTLS), MIME parser/builder, IMAP and SMTP clients, SQLite cache, accounts file,
   libsecret keyring, and a worker-thread service.
 - UI: account dialog (servers, ports, security, signature, connection test), composer window (To/Cc/Bcc, attachments, signature),
@@ -246,13 +246,13 @@ toolkit's real `EventLoop`. The sources also compile cleanly with GCC 14.
   wrong-port detection (POP3/SMTP answering where IMAP was expected) with form validation.
 - Verified against real Dovecot IMAP/SMTP, including strict certificate verification.
 
-### v3 — POP3
+### POP3
 - Full **POP3** (SSL/TLS 995, STLS 110; CAPA, UIDL, RETR, DELE) with local Sent/Drafts/Trash, "leave a copy on the server", UIDL
   de-duplication (nothing downloaded twice, even after local deletion) and at most 500 new messages per sync.
 - Automatic migration of existing databases.
 - First fix attempt for a crash when opening Trash (parameters by value, callback copies) — it turned out to be insufficient (see v4).
 
-### v4 — Stability and identity
+### Stability and identity
 - **Root cause of the Trash crash (`std::bad_alloc`)**: invalid UTF-8 from spam headers and cached mail reached the toolkit's text
   widgets. All network and cached text is now sanitized and clamped; old caches are cleaned when read; impossible dates dropped;
   huge bodies truncated for display.
@@ -260,21 +260,21 @@ toolkit's real `EventLoop`. The sources also compile cleanly with GCC 14.
 - **App icon**: a mailbox with a little fish, SVG plus PNG 16–512 in the hicolor theme.
 - Build fixes for stricter compilers: missing `#include`s audited across the whole project and verified with GCC 14.
 
-### v5 — Languages
+### Languages
 - **English by default, Spanish included**; **Mail ▸ Settings… (Ctrl+,)** to switch; saved in `settings.conf`; restart applies it
   (the new instance does not inherit the old Wayland connection). `--lang=` for one-off runs.
 - All visible text goes through `tr()` with `%1` placeholders, including network errors and Reply/Forward text; connection-loss
   detection no longer depends on the language; language-aware date formats.
 - `tools/check_translations.py` and tests run the whole suite in both languages.
 
-### v6 — Icons, scrolling, installer and Gmail
+### Icons, scrolling, installer and Gmail
 - **Icons**: 25 custom glyphs (the Cutefish theme has no mail icons), `IconButton`, folder and message icons; icon-only toolbar buttons
   with tooltips; **X** and **floppy-disk** icons on Cancel/Save; `tools/check_glyphs.py`.
 - **Account form scrolls** (sheet-style: scrolling fields, fixed buttons).
 - **Installer**: `include(GNUInstallDirs)`, and the `.desktop` file is generated with the absolute executable path.
 - **Gmail**: no duplicate copy in *Sent* (Gmail already saves it), app-password spaces removed; provider guide and OAuth2 roadmap.
 
-### v7 — macOS Mail redesign
+### macOS Mail redesign
 - **Translucent window with compositor blur**; only the sidebar shows the blurred backdrop, while the list and the reader are
   opaque panes. Falls back to an opaque grey sidebar if the compositor offers no blur.
 - **Sectioned sidebar** (*Favorites*, then one section per account) with accent-coloured icons, unread badges and a soft selection;

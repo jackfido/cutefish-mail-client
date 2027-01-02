@@ -272,47 +272,17 @@ private:
         col->setMargins({28, 44, 28, 24});   // 44 arriba: espacio para la "x" de cerrar
         col->setSpacing(6);
 
-        // --- 3) Ícono de la aplicación ---
-        // auto* icon = col->addChild<cutefish::ui::IconImage>("cutefish-mail", 64);
-        // Si el nombre del ícono no coincide, puedes usar la ruta absoluta:
-        // auto* icon = col->addChild<cutefish::ui::IconImage>("/usr/share/icons/hicolor/128x128/apps/cutefish-mail.png", 64);
-
-        // --- 4) Título grande: "Mail" / "Correo" en negrita y centrado ---
-        // auto* title = col->addChild<Label>(tr("Mail"));
-        // title->setFontSize(24);
-        // title->setWeight(700);                // negrita (700 = Bold)
-        // title->setTextAlignment(Label::TextAlignment::Center);  // ← FIX: usa Label::TextAlignment::Center
-
-        // --- 5) Subtítulo ---
-        // col->addChild<Label>(tr("Read and send your email."));
-
-        /* --- 6) Datos (versión, autor, licencia, componentes, fecha) ---
-        col->addChild<Label>(tr("Version %1", {"0.11"}));
-        col->addChild<Label>(tr("Author: %1", {"Alf Delgado"}));
-        col->addChild<Label>(tr("Email: %1", {"alfdelgadomtz@gmail.com"}));
-        col->addChild<Label>(tr("License: %1", {"GPL-3.0"}));
-        col->addChild<Label>(tr("Components: OpenSSL, SQLite3, CutefishToolkit"));
-        col->addChild<Label>(tr("Build date: %1", {__DATE__}));*/
-
-        // --- 7) Enlace al repositorio ---
-        //auto* link = col->addChild<cutefish::ui::Label>(https://github.com/jackfido/cutefish-mail-client");
-        // auto* link = col->addChild<cutefish::ui::Label>();
-        // Si quieres que sea clicable, descomenta la línea de abajo:
-        // link->onClicked = [this] { openLink("https://github.com/jackfido/cutefish-mail-client"); };
-        // Label::Span span;
-        // span.text = "https://github.com/jackfido/cutefish-mail-client";
-        // span.underline = true;
-        // span.link = "https://github.com/jackfido/cutefish-mail-client";
-        // link->setTextAlignment(Label::TextAlignment::Center);
-        // link->setSpans({span});
-
         auto* iconRow = col->addChild<Row>();
         LayoutHints rowHints;
         rowHints.fillWidth = true;
         iconRow->setLayoutHints(rowHints);
 
         iconRow->addStretch();
-        iconRow->addChild<IconImage>("cutefish-mail", 64);
+        auto* appIcon = iconRow->addChild<cutefish::ui::IconImage>("cutefish-mail", 64);
+        LayoutHints iconHints;
+        iconHints.preferredWidth = 64; // o minWidth / maxWidth según tu struct LayoutHints
+        iconHints.preferredHeight = 64;
+        appIcon->setLayoutHints(iconHints);
         iconRow->addStretch();
 
         auto* titleRow = col->addChild<Row>();

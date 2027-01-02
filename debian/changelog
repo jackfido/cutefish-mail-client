@@ -1,3 +1,10 @@
+cutefish-mail (0.15) unstable; urgency=medium
+
+  * Packaging: Se arregla icono en dialogo de Acerca de
+
+
+ -- jackfido <alfdelgadomtz@gmail.com>  Fri, 1 Jan 2027 14:23:00 +0600
+
 cutefish-mail (0.14) unstable; urgency=medium
 
   * Packaging: Se cambia el icono

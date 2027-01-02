@@ -1,7 +1,7 @@
 Source: cutefish-mail
 Section: mail
 Priority: optional
-Maintainer: jackfido <jackfido@users.noreply.github.com>
+Maintainer: jackfido <alfdelgadomtz@gmail.com>
 Build-Depends:
  debhelper-compat (= 13),
  cmake,
